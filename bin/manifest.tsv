@@ -1,0 +1,7 @@
+architecture	tool	status	version	source	sha256
+x86_64	busybox	bundled	1:1.37.0-6+b9	https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.37.0-6+b9_amd64.deb	7ae95c260622412ceba6eb9f45d68f616cdc091a1d71d6c0a08b5875bb2c31dd
+x86_64	avml	bundled	0.21.0	https://github.com/microsoft/avml/releases/download/v0.21.0/avml-minimal	54cbfd5571315c6e8ba5316adb7a362d0057423cd6ec3c6a4894ba65c31eb369
+aarch64	busybox	bundled	1:1.37.0-6+b9	https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.37.0-6+b9_arm64.deb	7d93682be37cf6ed46699f6fff546b80bf133cf8ec342c2d04bc23387f78bc34
+aarch64	avml	bundled	0.21.0	https://github.com/microsoft/avml/releases/download/v0.21.0/avml-minimal-aarch64	6ddb7d47c3c6f6841426f8395129f8fc12a36541acac6e74b5b999d8ef0b597d
+x86_64	ir-elfrefs	bundled	1.0.0 (Go 1.24.4)	tools/elfrefs.go	c952a83d70bd836c3a2f7782c5f58b9e9852915ad82b6599abbc61e649cb40f2
+aarch64	ir-elfrefs	bundled	1.0.0 (Go 1.24.4)	tools/elfrefs.go	31baee367d26bc0c52702b2423f4f937cda9a20538f49ef8c95c344e02f6eec5

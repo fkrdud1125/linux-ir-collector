@@ -1,0 +1,21 @@
+# Web log indicator patterns: one extended regex (ERE) per line, matched case-insensitively
+# (each line is compared against the lowercased log line, so write patterns in lowercase).
+# Blank lines and lines starting with '#' are ignored. Use [.] for a literal dot.
+# A match is an indicator for analyst review, not a verdict. Edit only on a trusted preparation PC.
+[.][.]/
+%2e%2e
+<script
+%3cscript
+union([+ %]|%20)+select
+/[.]env([? /]|$)
+/etc/passwd
+cmd=
+exec=
+eval[(]
+base64_decode
+(wget|curl)(%20|[+ ])
+/bin/(ba|da)?sh
+php://
+jndi:
+sqlmap
+xp_cmdshell
