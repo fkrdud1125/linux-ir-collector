@@ -68,6 +68,9 @@ new_case() {
     printf '2026-12-07T00:00:00Z\t03_system/host.txt\ttimeout\t124\tfixture time limit\n' >> "$results_log"
     printf 'collection=PARTIAL\n' > "$work_dir/collection.txt"
     printf 'benign fixture bytes\n' > "$work_dir/03_system/host.txt"
+    # FUSE unlink bookkeeping is transport state, not an acquired output.
+    printf 'transport bookkeeping\n' > "$work_dir/03_system/.fuse_hidden0000004d0000001b"
+    printf 'ordinary hidden output\n' > "$work_dir/03_system/.keep"
     printf 'spaces and newlines\n' > "$work_dir/03_system/odd name"$'\n'".txt"
     printf 'copy bytes\n' > "$work_dir/08_files/copies/000001.bin"
     local hash size
@@ -109,6 +112,10 @@ assert sha(archive.read_bytes())==expected, 'archive hash mismatch'
 with tarfile.open(archive,'r:gz') as t:
     members={m.name.lstrip('./'):t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
 assert 'evidence.tsv' in members and 'SHA256SUMS' in members
+assert '03_system/.keep' in members
+assert not any(pathlib.PurePosixPath(name).name.startswith('.fuse_hidden') for name in members), 'FUSE bookkeeping included in archive'
+assert b'.fuse_hidden' not in members['evidence.tsv'], 'FUSE bookkeeping included in ledger'
+assert b'.fuse_hidden' not in members['SHA256SUMS'], 'FUSE bookkeeping included in checksum list'
 # GNU-style checksum path escaping, including a fixture with an embedded newline.
 for row in members['SHA256SUMS'].decode().splitlines():
     escaped=row.startswith('\\')

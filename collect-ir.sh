@@ -15,7 +15,7 @@ source "$tool_dir/modules/media.sh"
 source "$tool_dir/modules/logs.sh"
 source "$tool_dir/modules/files.sh"
 
-COLLECTOR_VERSION=5.2.0
+COLLECTOR_VERSION=5.2.1
 export COLLECTOR_PROFILE=local
 
 usage() {

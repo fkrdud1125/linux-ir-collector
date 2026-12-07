@@ -16,3 +16,7 @@
 7. macOS 정적·fixture·모의 테스트를 실제 Ubuntu/HGFS/USB/EBS 시험과 구분하여 문서화한다. 미실행을 통과로 쓰지 않는다.
 
 공격 파일명·IP·명령을 필수 증거 조건으로 사용하지 않는다. 외부 중앙 로그·메모리·디스크 이미지는 별도 획득 범위를 명시한다. 대상 시스템 설정 변경·도구 자동 설치·내부 디스크 자동 대체 저장은 하지 않는다.
+
+## HGFS 현장 오류 보완 계획
+
+SKY-API01 Initial 시험에서 출력 .work의 .fuse_hidden 임시 파일 stat 실패와 evidence ledger hashing failed, PARTIAL/18초가 보고됐다. fixture에 FUSE 임시 파일과 일반 숨김 파일을 함께 넣어 기존 실패를 먼저 재현한 뒤, staging의 .fuse_hidden*만 대장·최종 SHA·압축에서 동일하게 제외한다. 실제 확보 사본/원본 아카이브는 유지하고 다른 stat/hash 오류는 계속 실패로 처리한다. .gitattributes로 텍스트 LF와 동봉 바이너리 무변환을 명시한다. 수정본의 실제 HGFS 재시험은 운영자 수행 대기다.

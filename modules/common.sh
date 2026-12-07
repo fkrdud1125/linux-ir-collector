@@ -277,9 +277,9 @@ package_case() {
     check_output || return 1
     run_limited "$budget" "$limit" /bin/bash -o pipefail -c '
         cd -- "$1" || exit 1
-        "$3" find . -type f ! -path ./SHA256SUMS -print0 |
+        "$3" find . -type f ! -name ".fuse_hidden*" ! -path ./SHA256SUMS -print0 |
             "$3" sort -z | "$3" xargs -0 -r "$3" sha256sum > SHA256SUMS || exit 1
-        "$3" tar -cf - . | "$3" gzip -1 | "$3" tee "$2" | "$3" sha256sum
+        "$3" tar --exclude=".fuse_hidden*" -cf - . | "$3" gzip -1 | "$3" tee "$2" | "$3" sha256sum
     ' _ "$work_dir" "$archive.partial" "$busybox" \
         > "$archive.digest.partial" 2> "$run_dir/packaging.stderr" || return 1
     check_output || return 1
@@ -309,7 +309,10 @@ build_evidence_ledger() {
     local list="$work_dir/.ledger-paths"
     tool_origin BUNDLED 'find sha256sum stat' "$busybox: evidence ledger; command details in results.tsv"
     printf 'CaseId\tRunId\tEvidenceId\tOperator\tHostName\tHostRole\tProfile\tSourcePath\tStoragePath\tAcquisitionMethod\tAcquisitionTime_UTC\tSizeBytes\tSHA256\tStatus\tErrorReason\n' > "$work_dir/evidence.tsv" || return 1
-    "$busybox" find "$work_dir" -type f ! -name evidence.tsv ! -name .ledger-paths \
+    # FUSE may expose unlinked-but-open output temporaries as .fuse_hidden*.
+    # They can disappear during stat/hash; exclude transport bookkeeping only
+    # in staging. Source archives and numeric acquired copies remain unchanged.
+    "$busybox" find "$work_dir" -type f ! -name '.fuse_hidden*' ! -name evidence.tsv ! -name .ledger-paths \
         ! -name results.tsv ! -name tools.tsv ! -name collection.txt -print0 > "$list" || return 1
     while IFS= read -r -d '' path; do
         relative=${path#"$work_dir/"}; digest=''; status=collected; reason=''; method='kit_or_generated_record'

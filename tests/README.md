@@ -35,3 +35,5 @@ SC2034/SC2154는 Bash의 동적 범위로 main에서 설정하고 source된 모�
 | Ubuntu/HGFS/USB/EBS/AVML/4GiB | **미실행**. [실환경 인수 시험](../docs/acceptance.md)에서 별도로 수행 |
 
 테스트의 stat/findmnt/timeout/df 또는 `/proc` 경계를 모의 처리한 사실을 Linux 커널 FD 고정·매체 분리·I/O 중단 통과로 표현하지 않는다. 현재 VM/EC2에 접속 가능한 세션이 없으므로 실제 역할별 수집, Initial 300초, RO 공유 실행, 대용량/디스크 부족/강제 분리·긴 경로·실제 권한 거부는 아직 검증하지 않았다. 테스트 결과를 다시 수행하지 않고 날짜나 PASS를 갱신하지 않는다.
+
+5.2.1 후속: 운영자가 SKY-API01 HGFS Initial 실행에서 .fuse_hidden stat 오류 및 증거 대장 해시 실패(PARTIAL/18초)를 보고했다. package.sh에 해당 임시 이름과 일반 숨김 파일 fixture를 추가해 수정 전 실패를 재현했다. 수정 후 임시 파일의 대장/SHA256SUMS/압축 제외와 일반 숨김 파일 보존, 기존 해시 오류의 실패 처리를 확인했다. 이는 실제 FUSE unlink 동작 재현이 아닌 이름 기반 회귀 시험이며 수정본 HGFS 시험은 대기다.
