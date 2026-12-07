@@ -11,10 +11,23 @@ export TEST_BASH
 scratch=$(mktemp -d "$root/tests/.tmp.package.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 source "$root/modules/common.sh"
+IR_TEST_HOST_TAR=$(command -v tar)
+export IR_TEST_HOST_TAR
+mkdir "$scratch/host-tools"
+cat > "$scratch/host-tools/tar" <<'SH'
+#!/bin/bash
+if [[ ${IR_TEST_FAILURE:-} == tar ]]; then exit 1; fi
+exec "$IR_TEST_HOST_TAR" "$@"
+SH
+chmod +x "$scratch/host-tools/tar"
+export PATH="$scratch/host-tools:$PATH"
 cat > "$scratch/box" <<'PY'
 #!/usr/bin/env python3
 import hashlib, os, subprocess, sys
 op, *args = sys.argv[1:]
+if op == 'tar':
+    print('test guard: bundled BusyBox tar must not receive GNU options', file=sys.stderr)
+    sys.exit(1)
 failure = os.environ.get('IR_TEST_FAILURE', '')
 if (failure == 'tar' and op == 'tar') or (failure == 'hash' and op == 'sha256sum'):
     print('injected test-only failure: '+op, file=sys.stderr)

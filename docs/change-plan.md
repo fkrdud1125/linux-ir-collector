@@ -20,3 +20,5 @@
 ## HGFS 현장 오류 보완 계획
 
 SKY-API01 Initial 시험에서 출력 .work의 .fuse_hidden 임시 파일 stat 실패와 evidence ledger hashing failed, PARTIAL/18초가 보고됐다. fixture에 FUSE 임시 파일과 일반 숨김 파일을 함께 넣어 기존 실패를 먼저 재현한 뒤, staging의 .fuse_hidden*만 대장·최종 SHA·압축에서 동일하게 제외한다. 실제 확보 사본/원본 아카이브는 유지하고 다른 stat/hash 오류는 계속 실패로 처리한다. .gitattributes로 텍스트 LF와 동봉 바이너리 무변환을 명시한다. 수정본의 실제 HGFS 재시험은 운영자 수행 대기다.
+
+5.2.1 재시험에서 동봉 BusyBox tar의 --exclude 미지원으로 패키징 실패가 보고됐다. 개발 adapter가 시스템 tar를 대신 실행해 이 차이를 놓쳤다. 5.2.2는 기존 사전 점검이 필수로 확인하는 호스트 GNU tar를 최종 압축에도 명시적으로 사용하고 HOST 출처를 기록한다. 사전 probe에도 실제 제외 옵션을 넣는다. 회귀 시험은 BusyBox tar 호출을 강제 실패시켜 도구 선택을 고정하고 기존 압축 오류 주입을 호스트 tar 경계로 옮긴다. 실제 수정본 HGFS 재시험은 여전히 대기다.

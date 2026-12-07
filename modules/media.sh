@@ -124,7 +124,7 @@ prepare_output() {
     tar_path=$(type -P tar) || die 'GNU tar is required; install approved tools before collection.'
     tar_version=$("$busybox" timeout -k 2 5 "$tar_path" --version) || die 'GNU tar cannot execute.'
     [[ $tar_version == *'GNU tar'* ]] || die 'GNU tar is required for bounded archive options.'
-    if ! "$busybox" timeout -k 2 10 "$tar_path" --format=posix -cf "$probe/probe.tar" -C "$probe" renamed ||
+    if ! "$busybox" timeout -k 2 10 "$tar_path" --exclude='.fuse_hidden*' --format=posix -cf "$probe/probe.tar" -C "$probe" renamed ||
         ! "$busybox" timeout -k 2 10 "$tar_path" -tf "$probe/probe.tar" > "$probe/members" ||
         ! "$busybox" grep -qx renamed "$probe/members"; then
         die "GNU tar execution/output test failed; retained probe: $probe"

@@ -37,3 +37,5 @@ SC2034/SC2154는 Bash의 동적 범위로 main에서 설정하고 source된 모�
 테스트의 stat/findmnt/timeout/df 또는 `/proc` 경계를 모의 처리한 사실을 Linux 커널 FD 고정·매체 분리·I/O 중단 통과로 표현하지 않는다. 현재 VM/EC2에 접속 가능한 세션이 없으므로 실제 역할별 수집, Initial 300초, RO 공유 실행, 대용량/디스크 부족/강제 분리·긴 경로·실제 권한 거부는 아직 검증하지 않았다. 테스트 결과를 다시 수행하지 않고 날짜나 PASS를 갱신하지 않는다.
 
 5.2.1 후속: 운영자가 SKY-API01 HGFS Initial 실행에서 .fuse_hidden stat 오류 및 증거 대장 해시 실패(PARTIAL/18초)를 보고했다. package.sh에 해당 임시 이름과 일반 숨김 파일 fixture를 추가해 수정 전 실패를 재현했다. 수정 후 임시 파일의 대장/SHA256SUMS/압축 제외와 일반 숨김 파일 보존, 기존 해시 오류의 실패 처리를 확인했다. 이는 실제 FUSE unlink 동작 재현이 아닌 이름 기반 회귀 시험이며 수정본 HGFS 시험은 대기다.
+
+5.2.2 후속: 운영자 재시험에서 동봉 BusyBox tar가 --exclude를 거부했다. 기존 macOS adapter가 이 옵션 차이를 검증하지 못했다. 테스트에 BusyBox tar 호출 거부 guard를 추가해 수정 전 실패를 확인하고, 호스트 tar를 명시적으로 사용하는 수정 후 패키징/해시/실패 주입을 다시 검증한다. macOS host tar adapter는 Ubuntu GNU tar와 동일하지 않으며 실제 HGFS 재시험을 대체하지 않는다. 프로덕션은 기존 필수 GNU tar 사전 점검에 --exclude probe도 추가한다.

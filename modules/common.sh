@@ -262,7 +262,10 @@ probe() {
 
 package_case() {
     check_output || return 1
-    local archive="$run_dir/$base.tar.gz" budget=1800 space limit tool evidence_item=packaging
+    local archive="$run_dir/$base.tar.gz" budget=1800 space limit tool archive_tar evidence_item=packaging
+    # Preflight already requires GNU tar. Bundled BusyBox was built without
+    # --exclude support, so use and record the host implementation explicitly.
+    archive_tar=$(type -P tar) || return 1
     space=$(free_kib "$run_dir") || return 1
     limit=$(( space - 16384 ))
     (( limit > 0 )) || return 1
@@ -270,17 +273,18 @@ package_case() {
         budget=$(( deadline - SECONDS - 2 ))
         (( budget > 0 )) || return 1
     fi
-    for tool in find sort xargs sha256sum tar gzip tee; do
+    for tool in find sort xargs sha256sum gzip tee; do
         tool_origin USB "$tool" "$busybox: packaging"
     done
+    tool_origin HOST tar "$archive_tar: GNU tar checked in preflight; excludes FUSE output temporaries"
     # Freeze: no tools/results/ledger writes after this point.
     check_output || return 1
     run_limited "$budget" "$limit" /bin/bash -o pipefail -c '
         cd -- "$1" || exit 1
         "$3" find . -type f ! -name ".fuse_hidden*" ! -path ./SHA256SUMS -print0 |
             "$3" sort -z | "$3" xargs -0 -r "$3" sha256sum > SHA256SUMS || exit 1
-        "$3" tar --exclude=".fuse_hidden*" -cf - . | "$3" gzip -1 | "$3" tee "$2" | "$3" sha256sum
-    ' _ "$work_dir" "$archive.partial" "$busybox" \
+        "$4" --exclude=".fuse_hidden*" -cf - . | "$3" gzip -1 | "$3" tee "$2" | "$3" sha256sum
+    ' _ "$work_dir" "$archive.partial" "$busybox" "$archive_tar" \
         > "$archive.digest.partial" 2> "$run_dir/packaging.stderr" || return 1
     check_output || return 1
     read -r archive_digest _ < "$archive.digest.partial" || return 1
