@@ -39,3 +39,10 @@ SC2034/SC2154는 Bash의 동적 범위로 main에서 설정하고 source된 모�
 5.2.1 후속: 운영자가 SKY-API01 HGFS Initial 실행에서 .fuse_hidden stat 오류 및 증거 대장 해시 실패(PARTIAL/18초)를 보고했다. package.sh에 해당 임시 이름과 일반 숨김 파일 fixture를 추가해 수정 전 실패를 재현했다. 수정 후 임시 파일의 대장/SHA256SUMS/압축 제외와 일반 숨김 파일 보존, 기존 해시 오류의 실패 처리를 확인했다. 이는 실제 FUSE unlink 동작 재현이 아닌 이름 기반 회귀 시험이며 수정본 HGFS 시험은 대기다.
 
 5.2.2 후속: 운영자 재시험에서 동봉 BusyBox tar가 --exclude를 거부했다. 기존 macOS adapter가 이 옵션 차이를 검증하지 못했다. 테스트에 BusyBox tar 호출 거부 guard를 추가해 수정 전 실패를 확인하고, 호스트 tar를 명시적으로 사용하는 수정 후 패키징/해시/실패 주입을 다시 검증한다. macOS host tar adapter는 Ubuntu GNU tar와 동일하지 않으며 실제 HGFS 재시험을 대체하지 않는다. 프로덕션은 기존 필수 GNU tar 사전 점검에 --exclude probe도 추가한다.
+
+
+5.2.3 후속: 제공된 API-D-001(5.2.2)은 COMPLETE가 아니라 PARTIAL/240초/failures=2였다. 최근 변경 목록이 1000개에서 잘렸고 상세 목록은 470행(헤더 포함)에서 시간 초과였다. 원래 1000개 목록은 /usr/bin 965개와 /usr/sbin 35개였다. 필수 API/auth/audit 로그, 압축본 해시, 내부 SHA256SUMS 88개와 증거대장 collected 141건의 크기·해시는 제공 파일에서 일치했다.
+
+수정본은 파일 조사 항목의 도구 출처를 항목 경계에서 한 번씩 기록하여 파일별 tools.tsv 재열기 비용을 줄인다. In-depth에는 FILE_INDEPTH_MAX_COUNT=10000 및 FILE_INDEPTH_DETAIL_SECONDS=600을 별도로 적용한다. Initial의 1000개/90초와 전체 300초 예산은 유지한다. 파일별/전체 해시·복사 바이트 제한, symlink/공유 마운트 제외, FD 고정과 변경 감지는 유지한다. 상한/시간 초과는 계속 PARTIAL이며 모든 시스템에서 COMPLETE를 보장하는 설정이 아니다.
+
+로컬 fixture: run.sh 133 assertions, acquisition.sh 기존 95 assertions 및 별도 1101행·상한/도구 출처 fixture 통과. 기존 regression/package/main, Bash5 문법 및 ShellCheck도 통과했다. 시간/명령 경계 모의 검사는 실제 Ubuntu/HGFS 속도 검증이 아니다. 수정본의 실제 API In-depth 재시험은 대기다.

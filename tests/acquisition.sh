@@ -158,6 +158,40 @@ make_inventory dedup "$tmp/source/one" "$tmp/source/one"
 rc 0 run_details
 eq 2 "$(wc -l < "$work_dir/08_files/file_evidence.tsv" | tr -d ' ')" 'deduplicated source record'
 
+# Model a >1000-entry metadata job without host I/O. Origin recording must
+# stay bounded per item and restore the caller's logging after completion.
+(
+    COPY_ROOTS=()
+    FILE_MAX_COUNT=1100
+    work_dir="$tmp/large_details"
+    mkdir -p -- "$work_dir/08_files"
+    for ((i=0; i<1101; i++)); do
+        printf '0\t600\tfixture\t0\t/fixture/item-%s\0' "$i"
+    done > "$work_dir/08_files/recent_changed.nul"
+    tools_log="$tmp/detail-origins.tsv"
+    : > "$tools_log"
+    origin_log=$tools_log
+    host_tool() {
+        local tool=$1; shift 2
+        tool_origin HOST "$tool" 'mock detail boundary'
+        case $tool in
+            findmnt) printf 'ext4 /\n' ;;
+            date) printf '0\n' ;;
+            stat) printf 'regular file\t0\tfixture\tfixture\t600\t1\t0\t0\t0\t-\n' ;;
+            *) fail "unexpected detail tool $tool" ;;
+        esac
+    }
+    file_path_allowed() { return 0; }
+    rc 5 run_details 2> "$tmp/detail-cap.stderr"
+    eq 1101 "$(wc -l < "$work_dir/08_files/file_evidence.tsv" | tr -d ' ')" '1000+ metadata records retained before explicit cap'
+    eq 7 "$(wc -l < "$origin_log" | tr -d ' ')" 'tool origins logged once per detail job'
+    eq "$origin_log" "$tools_log" 'caller tool logging restored'
+    FILE_MAX_COUNT=1101
+    rc 0 run_details
+    eq 1102 "$(wc -l < "$work_dir/08_files/file_evidence.tsv" | tr -d ' ')" 'exact extended inventory completes'
+    printf 'PASS: 1101-entry metadata fixture, explicit overflow, seven scoped tool origins and restored caller logging.\n'
+)
+
 # Same bounded raw-log copy body with only /proc transport adapted to fixtures.
 # shellcheck disable=SC2016
 declare -f log_copy_one | sed 's@/proc/\$source_pid/fd/@$fixture_proc/$source_pid/fd/@g' > "$tmp/log-copy-bridge.sh"

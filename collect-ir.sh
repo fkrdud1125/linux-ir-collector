@@ -15,7 +15,7 @@ source "$tool_dir/modules/media.sh"
 source "$tool_dir/modules/logs.sh"
 source "$tool_dir/modules/files.sh"
 
-COLLECTOR_VERSION=5.2.2
+COLLECTOR_VERSION=5.2.3
 export COLLECTOR_PROFILE=local
 
 usage() {
@@ -130,6 +130,7 @@ collect() {
     (( memory_choice < 0 )) || memory=$memory_choice
     [[ $mode != memory || $memory_choice != 0 ]] || die '--mode memory conflicts with --no-memdump.'
     [[ $mode != memory ]] || memory=1
+    configure_file_mode
     validate_config || die 'Invalid configuration bounds or paths.'
     [[ $output_requested && $media ]] || die 'Explicit --output-dir and --media are required.'
     [[ $days =~ ^[1-9][0-9]{0,3}$ ]] && (( days <= 3650 )) || die 'Use 1 to 3650 days.'

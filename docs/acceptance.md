@@ -219,3 +219,10 @@ GNU `sha256sum`을 쓰는 신뢰 호스트 기준 명령이다. macOS 기본 `sh
 시험 기록에는 통과/실패/미실행과 근거 파일을 구분하고, 모의 검사에는 `macOS fixture/mock`를 명시한다. 실패가 수집기의 정상 방어 동작인 음성 시험은 예상 오류·종료 코드·자료 보존까지 확인해야 해당 시험에 합격으로 쓴다. 실제 전체 수집 상태가 COMPLETE였다고 바꾸지 않는다.
 
 수집기 결과만으로 EBS 스냅샷, VMware 디스크/VMDK, ALB S3, VPC Flow Logs, CloudTrail, 중앙 DNS, 다른 호스트의 Wazuh 로그 확보가 끝났다고 표시하지 않는다. 각 별도 획득의 증거 ID·시각·원본 저장 위치·해시·인수자를 별도 대장에 남긴다. 실제 VM 시험을 마치기 전 배포 준비 상태는 **실환경 검증 대기**이다.
+
+
+## 5.2.3 API In-depth 재시험 (미실행)
+
+기존 API-D-001 결과를 보관하고 새 Case API-D-002로 동일한 api/in-depth/no-memdump/days=7/HGFS 수집을 실행한다. 최종 status.txt, .work/collection.txt 및 results.tsv에서 08_files/recent_changed.nul과 file_evidence.tsv의 상태를 확인한다. .work/applied-config.sh에서 실제 FILE_MAX_COUNT=10000, FILE_DETAIL_SECONDS=600을 확인하고 FILE_SCAN_SECONDS=90은 유지되는지 확인한다. 사설 설정에서는 FILE_INDEPTH_MAX_COUNT와 FILE_INDEPTH_DETAIL_SECONDS를 준비 호스트에서 조정할 수 있다. In-depth의 FILE_MAX_COUNT는 이 전용 설정에서 결정한다.
+
+새 한도에 도달하거나 실제 시간 초과가 발생하면 여전히 PARTIAL이다. 이를 무시하거나 무제한으로 해제하지 않는다. 모든 원본 파일의 복사를 뜻하지 않으며 --copy-root 없는 일반 파일 조사는 메타데이터와 제한된 해시 중심이다. 필수 로그의 확보, 아카이브/내부 SHA256SUMS 및 evidence.tsv 크기·해시를 별도로 다시 확인한다.

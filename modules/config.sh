@@ -36,7 +36,7 @@ load_profiles() {
             case $key in
                 RESET_LOGS)
                     if [[ $name == site && $value == 1 ]]; then REQUIRED_LOGS=(); OPTIONAL_LOGS=(); SERVICE_LOG_ROOTS=(); else profile_issues+=("$name:$line_no invalid reset"); fi ;;
-                FILE_MAX_BYTES|FILE_TOTAL_BYTES|FILE_MAX_COUNT|FILE_MAX_DEPTH|FILE_SCAN_SECONDS|LOG_MAX_BYTES|LOG_TOTAL_BYTES|LOG_MAX_COUNT|LOG_MAX_DEPTH)
+                FILE_MAX_BYTES|FILE_TOTAL_BYTES|FILE_MAX_COUNT|FILE_MAX_DEPTH|FILE_SCAN_SECONDS|FILE_INDEPTH_MAX_COUNT|FILE_INDEPTH_DETAIL_SECONDS|LOG_MAX_BYTES|LOG_TOTAL_BYTES|LOG_MAX_COUNT|LOG_MAX_DEPTH)
                     if [[ $value =~ ^[1-9][0-9]{0,11}$ ]]; then printf -v "$key" '%s' "$value"; else profile_issues+=("$name:$line_no invalid bound"); fi ;;
                 SERVICE)
                     if [[ $value =~ ^[A-Za-z0-9_.@:-]+\.service$ ]]; then PROFILE_SERVICES+=("$value"); else profile_issues+=("$name:$line_no invalid service"); fi ;;
@@ -70,17 +70,27 @@ valid_scope_path() {
        $1 != */./* && $1 != */. && $1 != *$'\n'* && $1 != *$'\r'* && $1 != *$'\t'* ]]
 }
 
+# Separate In-depth workload limits without changing Initial's deadline/bounds.
+configure_file_mode() {
+    FILE_DETAIL_SECONDS=$FILE_SCAN_SECONDS
+    if [[ $mode == in-depth ]]; then
+        FILE_MAX_COUNT=$FILE_INDEPTH_MAX_COUNT
+        FILE_DETAIL_SECONDS=$FILE_INDEPTH_DETAIL_SECONDS
+    fi
+}
+
 validate_config() {
     local key value path
     for key in MEMORY_TIMEOUT_SECONDS MEMORY_HASH_TIMEOUT_SECONDS RAW_LOG_TIMEOUT_SECONDS \
         FILE_MAX_BYTES FILE_TOTAL_BYTES FILE_MAX_COUNT FILE_MAX_DEPTH FILE_SCAN_SECONDS \
+        FILE_INDEPTH_MAX_COUNT FILE_INDEPTH_DETAIL_SECONDS \
         LOG_MAX_BYTES LOG_TOTAL_BYTES LOG_MAX_COUNT LOG_MAX_DEPTH EVIDENCE_MIN_KIB; do
         value=${!key}
         [[ $value =~ ^[1-9][0-9]{0,11}$ ]] && (( value <= 1099511627776 )) || {
             printf 'Invalid positive bound: %s\n' "$key" >&2; return 1;
         }
     done
-    (( FILE_MAX_DEPTH <= 128 && LOG_MAX_DEPTH <= 128 && FILE_MAX_COUNT <= 1000000 && LOG_MAX_COUNT <= 1000000 )) || return 1
+    (( FILE_MAX_DEPTH <= 128 && LOG_MAX_DEPTH <= 128 && FILE_MAX_COUNT <= 1000000 && FILE_INDEPTH_MAX_COUNT <= 1000000 && LOG_MAX_COUNT <= 1000000 )) || return 1
     for path in "${COPY_ROOTS[@]}"; do
         valid_scope_path "$path" || return 1
         case $path in
@@ -92,6 +102,7 @@ validate_config() {
 }
 
 save_effective_config() {
+    FILE_DETAIL_SECONDS=${FILE_DETAIL_SECONDS:-$FILE_SCAN_SECONDS}
     # Generated only from trusted kit settings and validated CLI/profile data.
     # declare -p quotes values; no eval and no victim file is sourced.
     local key
@@ -100,7 +111,7 @@ save_effective_config() {
         SYSTEM_LOG_ROOT RUNTIME_JOURNAL_ROOT SERVICE_LOG_ROOTS REQUIRED_LOGS OPTIONAL_LOGS \
         PROFILE_SERVICES PROFILE_USERS MEMORY_TIMEOUT_SECONDS MEMORY_HASH_TIMEOUT_SECONDS \
         RAW_LOG_TIMEOUT_SECONDS FILE_MAX_BYTES FILE_TOTAL_BYTES FILE_MAX_COUNT FILE_MAX_DEPTH \
-        FILE_SCAN_SECONDS LOG_MAX_BYTES LOG_TOTAL_BYTES LOG_MAX_COUNT LOG_MAX_DEPTH EVIDENCE_MIN_KIB; do
+        FILE_SCAN_SECONDS FILE_INDEPTH_MAX_COUNT FILE_INDEPTH_DETAIL_SECONDS FILE_DETAIL_SECONDS LOG_MAX_BYTES LOG_TOTAL_BYTES LOG_MAX_COUNT LOG_MAX_DEPTH EVIDENCE_MIN_KIB; do
         declare -p "$key" || return 1
     done > "$work_dir/applied-config.sh"
 }

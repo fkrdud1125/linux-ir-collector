@@ -115,6 +115,17 @@ file_details() {
     local digest copy_digest dest status reason size mode inode owner group mtime ctime atime birth type acquired
     local -A seen=()
     local file_mount_table
+    # Record origins once for this evidence item, rather than reopening the HGFS
+    # tools log for every stat/readlink/hash. Scope the suppression to this job.
+    local tools_log=${tools_log:-} origin_tool origin_path
+    for origin_tool in readlink stat head sha256sum; do
+        tool_origin USB "$origin_tool" "${busybox:-unavailable}"
+    done
+    for origin_tool in findmnt date stat; do
+        origin_path=$(type -P -- "$origin_tool") || origin_path=unavailable
+        tool_origin HOST "$origin_tool" "$origin_path: file details; host metadata (신뢰 바이너리 미사용)"
+    done
+    tools_log=''
     file_mount_table=$(host_tool findmnt 'file metadata shared-mount exclusions' -rn -o FSTYPE,TARGET) || return 1
     cutoff=$(host_tool date 'file evidence cutoff in UTC' -u -d "$since" +%s) || return 1
     mkdir -p -- "$work_dir/08_files/copies" || return 1

@@ -209,7 +209,7 @@ collect_files() {
     probe 08_files/temp_executable.nul "$FILE_SCAN_SECONDS" job find_candidates temp
     probe 08_files/web_recent.nul "$FILE_SCAN_SECONDS" job find_candidates web "$since"
     probe 08_files/web_account_files.nul "$FILE_SCAN_SECONDS" job find_candidates web_owner
-    probe 08_files/file_evidence.tsv "$FILE_SCAN_SECONDS" job file_details
+    probe 08_files/file_evidence.tsv "${FILE_DETAIL_SECONDS:-$FILE_SCAN_SECONDS}" job file_details
 }
 
 find_candidates() {
