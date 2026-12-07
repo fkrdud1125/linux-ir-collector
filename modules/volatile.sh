@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 inspect_memory_security() {
     local sys_root=${1:-/sys} path state value
     local -a secure_boot_vars=()
@@ -23,8 +24,8 @@ inspect_memory_security() {
 
 collect_memory() {
     local output rc digest lockdown_state secure_boot_state evidence_item=02_memory
-    if [[ $avml_status == unsupported ]]; then
-        record 02_memory unsupported 0 "미지원: no AVML distribution for $arch."
+    if [[ $avml_status != available ]]; then
+        record 02_memory "$avml_status" 1 "Requested memory unavailable: $avml_status ($arch); other evidence continues."
         failures=$(( failures + 1 ))
         return
     fi
@@ -41,7 +42,7 @@ collect_memory() {
     tool_origin USB avml "$avml"
     tool_origin USB sha256sum "$busybox: memory hash"
     run_limited 5 1024 "$avml" --version > "$work_dir/02_memory/avml_version.txt" 2>&1
-    record 02_memory started 0 "AVML acquisition to local disk. dump_timeout=${MEMORY_TIMEOUT_SECONDS}s hash_timeout=${MEMORY_HASH_TIMEOUT_SECONDS}s."
+    record 02_memory started 0 "AVML acquisition to designated output. dump_timeout=${MEMORY_TIMEOUT_SECONDS}s hash_timeout=${MEMORY_HASH_TIMEOUT_SECONDS}s."
     run_limited "$MEMORY_TIMEOUT_SECONDS" "$memory_limit" "$avml" acquire "$output.partial"         </dev/null > "$work_dir/02_memory/avml.stdout" 2> "$work_dir/02_memory/avml.stderr"
     rc=$?
     if (( rc == 0 )) && [[ -s $output.partial ]] &&

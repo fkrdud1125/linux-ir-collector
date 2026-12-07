@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 time_status() {
     printf 'local_timezone='
     date +'%Z %z'
@@ -128,12 +129,14 @@ collect_accounts() {
 }
 
 login_history() {
-    local cmd=$1 file=$2 item
+    local cmd=$1 file=$2 item found=0
     for item in "/var/log/$file" "/var/log/$file.1"; do
         [[ -f $item && ! -L $item ]] || continue
+        found=1
         printf '\n[%s]\n' "$item"
         host_tool "$cmd" 'binary login history reader' -Fai -f "$item" || return 1
     done
+    (( found )) || return 3
 }
 
 account_flags() {
@@ -154,6 +157,7 @@ config_archive() {
         [[ -e $item || -L $item ]] || continue
         paths+=("${item#/}")
     done
+    (( ${#paths[@]} )) || { printf 'Optional configuration absent.\n' >&2; return 3; }
     host_tool tar 'BusyBox tar lacks --one-file-system' --one-file-system -cf - -C / --files-from /dev/null -- "${paths[@]}"
 }
 
@@ -169,6 +173,9 @@ home_artifacts() {
                     [[ -f $pathname && ! -L $pathname && $(realpath -e -- "$pathname") == "$pathname" ]] &&
                         paths+=("$pathname")
                 done ;;
+            systemd)
+                pathname="$dirname/.config/systemd/user"
+                [[ -d $pathname && ! -L $pathname && $(realpath -e -- "$pathname") == "$pathname" ]] && paths+=("$pathname") ;;
             ssh)
                 for field in authorized_keys authorized_keys2; do
                     pathname="$dirname/.ssh/$field"
@@ -184,6 +191,8 @@ collect_persistence() {
     probe 07_persistence/cron.tar 20 job config_archive /etc/crontab /etc/cron.d /etc/cron.hourly \
         /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /etc/anacrontab /var/spool/cron/crontabs
     probe 07_persistence/systemd_units.txt 18 systemctl list-unit-files --type=service,timer --no-pager
+    probe 07_persistence/systemd_user_config.tar 20 job home_artifacts systemd
+    probe 07_persistence/service_execution.txt 30 job service_execution
     probe 07_persistence/systemd_timers.txt 12 systemctl list-timers --all --no-pager
     probe 07_persistence/systemd_config.tar 25 job config_archive /etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system
     probe 07_persistence/rc.tar 20 job config_archive /etc/rc.local /etc/rc[0-6].d /etc/rcS.d /etc/init.d
@@ -193,25 +202,26 @@ collect_persistence() {
 }
 
 collect_files() {
-    probe 08_files/recent_changed.nul 90 job find_candidates recent "$since"
-    probe 08_files/suid_sgid.nul 90 job find_candidates privileged
-    probe 08_files/hidden.nul 90 job find_candidates hidden
-    probe 08_files/dev_regular.nul 25 job find_candidates dev_regular
-    probe 08_files/temp_executable.nul 40 job find_candidates temp
-    probe 08_files/web_recent.nul 60 job find_candidates web "$since"
-    probe 08_files/web_account_files.nul 60 job find_candidates web_owner
+    probe 08_files/recent_changed.nul "$FILE_SCAN_SECONDS" job find_candidates recent "$since"
+    probe 08_files/suid_sgid.nul "$FILE_SCAN_SECONDS" job find_candidates privileged
+    probe 08_files/hidden.nul "$FILE_SCAN_SECONDS" job find_candidates hidden
+    probe 08_files/dev_regular.nul "$FILE_SCAN_SECONDS" job find_candidates dev_regular
+    probe 08_files/temp_executable.nul "$FILE_SCAN_SECONDS" job find_candidates temp
+    probe 08_files/web_recent.nul "$FILE_SCAN_SECONDS" job find_candidates web "$since"
+    probe 08_files/web_account_files.nul "$FILE_SCAN_SECONDS" job find_candidates web_owner
+    probe 08_files/file_evidence.tsv "$FILE_SCAN_SECONDS" job file_details
 }
 
 find_candidates() {
     local kind=$1 cutoff=${2-} root result=0 web_uid run_path fs raw mount_table pattern
     local out_format='%C@\t%m\t%u\t%s\t%p\0'
     local required_roots=(/tmp /var/tmp /dev/shm /dev /run)
-    local blocked=(/proc /sys /snap "$usb_root")
+    local blocked=(/proc /sys /snap "$tool_dir" "${output_display:-$output_dir}")
     local roots=() filter=() prune=() excluded
     mount_table=$(host_tool findmnt 'mount table with filesystem types' -rn -o FSTYPE,TARGET) || return 1
     while read -r fs raw; do
         case $fs in
-            nfs*|cifs|smb*|ceph|9p|afs|davfs*|glusterfs|fuse.sshfs|fuse.rclone|fuse.s3fs|fuse.gcsfuse|fuse.glusterfs|lustre|gpfs|virtiofs|autofs)
+            nfs*|cifs|smb*|ceph|9p|afs|davfs*|glusterfs|fuse*|vmhgfs*|hgfs*|lustre|gpfs|virtiofs|autofs)
                 printf -v run_path '%b' "$raw"
                 blocked+=("$run_path") ;;
         esac
@@ -238,7 +248,8 @@ find_candidates() {
             filter=(-type f -uid "$web_uid") ;;
         *) return 1 ;;
     esac
-    local visited=()
+    local -a scan_visited=()
+    {
     for root in "${roots[@]}"; do
         [[ $root == /* ]] || continue
         for run_path in "${blocked[@]}"; do
@@ -252,24 +263,23 @@ find_candidates() {
             prune+=(-o -path "$pattern")
         done
         prune+=(')' -prune -o)
-        for run_path in "${visited[@]}"; do
+        for run_path in "${scan_visited[@]}"; do
             [[ $root != "$run_path" ]] || continue 2
         done
-        host_tool find 'BusyBox find lacks -printf and -newerct' -P "$root" -xdev -mindepth 1 "${prune[@]}" "${filter[@]}" -printf "$out_format" || result=$?
+        host_tool find 'BusyBox find lacks -printf and -newerct' -P "$root" -xdev -maxdepth "$FILE_MAX_DEPTH" -mindepth 1 "${prune[@]}" "${filter[@]}" -printf "$out_format" || result=$?
         # Descendants are pruned from other roots, so deduplicate only identical roots.
-        visited+=("$root")
+        scan_visited+=("$root")
     done
-    return "$result"
+    exit "$result"
+    } | candidate_limit
+    local codes=("${PIPESTATUS[@]}")
+    (( codes[1] == 5 )) && return 5
+    (( codes[0] == 0 && codes[1] == 0 ))
 }
 
 collect_logs() {
-    local expected_output_kib=$persistent_log_kib
-    probe 09_logs/var_log.tar "$RAW_LOG_TIMEOUT_SECONDS" job archive_logs "${persistent_log_roots[@]}"
-    expected_output_kib=$runtime_log_kib
-    probe 09_logs/volatile_journal.tar "$RAW_LOG_TIMEOUT_SECONDS" job archive_logs "${runtime_log_roots[@]}"
-    expected_output_kib=0
-    probe 09_logs/source_metadata.nul 45 job log_metadata
-    probe 09_logs/empty_log_candidates.nul 45 job log_metadata -empty
+    # Source paths, limits and results are recorded by the acquisition job itself.
+    probe 09_logs/var_log.tar "$RAW_LOG_TIMEOUT_SECONDS" job capture_raw_logs
     probe 09_logs/deleted_open_logs.tsv 40 job deleted_open_logs
     probe 09_logs/journal_boots.txt 20 journalctl --no-pager --list-boots
     probe 09_logs/journal_verification.txt 120 journalctl --no-pager --verify
@@ -278,53 +288,16 @@ collect_logs() {
 }
 
 log_roots() {
-    local path root covered path_mount root_mount
+    # Preserve explicit mount roots; the raw acquisition job deduplicates actual files.
+    local root
+    local -A seen_roots=()
     paths=()
-    for path in "$SYSTEM_LOG_ROOT" "$SYSTEM_LOG_ROOT/journal" "${WEB_LOG_DIRS[@]}"; do
-        [[ -d $path && ! -L $path ]] || continue
-        # Duplicate tree entries inside /var/log do not help the analyst.
-        covered=0
-        for root in "${paths[@]}"; do
-            [[ $path == "$root" || $path == "$root/"* ]] || continue
-            path_mount=$(host_tool findmnt "separate log mount detection" -nro ID -T "$path") || continue
-            root_mount=$(host_tool findmnt "separate log mount detection" -nro ID -T "$root") || continue
-            if [[ $path_mount == "$root_mount" ]]; then
-                covered=1
-                break
-            fi
-        done
-        (( covered )) || paths+=("$path")
+    for root in "$SYSTEM_LOG_ROOT" "$SYSTEM_LOG_ROOT/journal" "${WEB_LOG_DIRS[@]}" \
+        "${SERVICE_LOG_ROOTS[@]}" "${REQUIRED_LOGS[@]}" "${OPTIONAL_LOGS[@]}"; do
+        [[ -d $root && ! -L $root && ! ${seen_roots[$root]+yes} ]] || continue
+        seen_roots[$root]=1
+        paths+=("$root")
     done
-}
-
-estimate_log_kib() {
-    local root
-    for root in "$@"; do
-        "$busybox" timeout -k 2 "$RAW_LOG_TIMEOUT_SECONDS" "$busybox" find "$root" -xdev \
-            -exec "$busybox" stat -c '%s' '{}' + || return 1
-    done | "$busybox" awk '{ total += int(($1 + 511) / 512) * 512 + 4096 }
-                            END { print int((total + 1023) / 1024) + 64 }'
-}
-
-archive_logs() {
-    local root
-    for root in "$@"; do
-        if [[ ! -d $root || -L $root ]]; then
-            printf 'Log root disappeared or changed: %s\n' "$root" >&2
-            return 1
-        fi
-    done
-    config_archive "$@"
-}
-
-log_metadata() {
-    local paths=() path result=0
-    log_roots
-    [[ ! -d $RUNTIME_JOURNAL_ROOT ]] || paths+=("$RUNTIME_JOURNAL_ROOT")
-    for path in "${paths[@]}"; do
-        host_tool find 'BusyBox find lacks -printf' -P "$path" -xdev -type f "$@" -printf '%T@\t%C@\t%s\t%i\t%p\0' || result=$?
-    done
-    return "$result"
 }
 
 deleted_open_logs() {
@@ -337,8 +310,8 @@ deleted_open_logs() {
         path=$("$busybox" readlink -- "$descriptor" 2>/dev/null) || continue
         [[ $path == *' (deleted)' ]] || continue
         path=${path%' (deleted)'}
-        for root in "${paths[@]}"; do
-            [[ $path == "$root/"* ]] || continue
+        for root in "${paths[@]}" "${REQUIRED_LOGS[@]}" "${OPTIONAL_LOGS[@]}"; do
+            [[ $path == "$root" || $path == "$root/"* ]] || continue
             pid=${descriptor#/proc/}
             printf '%s\t%s\t%q\n' "${pid%%/*}" "${descriptor##*/}" "$path"
             break
@@ -820,4 +793,17 @@ build_flags() {
     } > "$out" || return 1
     "$busybox" awk -F'\t' '$1 !~ /^#/ && $2 != "category" { n[$2]++ } END { for (k in n) printf "%6d  %s\n", n[k], k }' "$out" |
         "$busybox" sort -rn > "$w/flag_summary.txt"
+}
+
+# Unit properties are read as data; no victim config/unit is sourced or executed.
+service_execution() {
+    local unit rest result=0
+    local list
+    list=$(host_tool systemctl 'service unit enumeration' list-units --all --type=service --no-pager --no-legend --plain) || return 1
+    while read -r unit rest; do
+        [[ $unit =~ ^[A-Za-z0-9_.@:-]+\.service$ ]] || continue
+        host_tool systemctl 'service user and executable properties' show --no-pager "$unit" \
+            -p Id -p User -p Group -p ExecStart -p FragmentPath -p PrivateTmp -p RootDirectory || result=1
+    done <<< "$list"
+    return "$result"
 }

@@ -1,0 +1,37 @@
+# 개발 검사와 실제 환경 시험의 구분
+
+macOS에서는 Linux root 수집을 실행하지 않는다. 테스트는 무해한 임시 파일과 모의 명령 경계만 사용하며 `tests/.tmp.*` 안에 생성 후 정리한다. Python3는 테스트 호스트에서 applet/메타데이터·해시를 검증하는 데만 사용한다. 수집 대상의 런타임 의존성은 Bash 및 사전 준비 도구로 유지된다.
+
+준비된 Bash5와 ShellCheck0.11.0을 사용한다. macOS 기본 `/bin/bash` 3.2는 수집기 실행에 사용할 수 없다. 개발 도구를 준비하는 디렉터리 `.test-tools/`는 Git에 포함하지 않는다. 다음 `bash`는 **Bash5의 실제 경로**로 바꾼다.
+
+```bash
+bash tests/regression.sh
+bash tests/run.sh
+bash tests/acquisition.sh
+bash tests/package.sh
+bash tests/main.sh
+# 각 파일을 따로 문법 검사한다. bash -n에 여러 파일을 한 번에 넘기면 첫 파일만 검사된다.
+for ir_file in collect-ir.sh collector.conf modules/*.sh tests/*.sh; do
+  bash -n "$ir_file" || exit 1
+done
+shellcheck --shell=bash --severity=warning --exclude=SC2034,SC2154 \
+  collect-ir.sh modules/*.sh tests/*.sh
+git diff --check
+```
+
+SC2034/SC2154는 Bash의 동적 범위로 main에서 설정하고 source된 모듈이 사용하는 공유 실행 문맥을 파일별 분석에서 판단할 수 없어 제외한다. 그 외 warning/error는 남기지 않는다. ShellCheck는 Windows/Ubuntu 동작을 증명하지 않는다.
+
+## 실제 수행 결과 — 2026-12-07 KST
+
+| 검사 | 결과와 범위 |
+|---|---|
+| regression.sh | 수정 전에도 통과. escape_line, NUL 경로, 패턴 경계, 정상 기준선 대조 회귀 |
+| run.sh | 125 assertions, 0 skips. 프로파일/사설 설정·무실행 데이터·숫자/경로 한도·개수·출력 guard·설정 전달·probe 분류 및 계속 진행. OS/매체는 모의 |
+| acquisition.sh | 95 assertions. 실제 정상 파일 바이트 복사·해시·TSV 대응, 승인 범위/개수/크기/깊이/원본·출력 제외·필수 로그 판정. GNU metadata/findmnt 및 /proc 전송은 모의 |
+| package.sh | 실제 대장·패키징 함수, 압축본과 모든 내부 SHA256SUMS 검증·원본 매핑·운영자명/파일명 이스케이프·실패/timeout 대장 상태·변조 탐지·아카이브/해시 실패 주입/자료 보존. macOS applet adapter 사용 |
+| main.sh | 실제 CLI/수집 흐름에 모의 경계 적용. COMPLETE0/PARTIAL2/FAILED1, 메모리 실패 후 계속 수집, 잘못된 CLI 거부 |
+| Bash5 문법/ShellCheck | 각 shell 파일 검사. 상기 공유 문맥 제외 외 warning/error 없음 |
+| binary/license SHA | 6개 동봉 바이너리 및 3개 BusyBox 소스 자료의 SHA 일치. 출처 진위/실행 동작과 구분 |
+| Ubuntu/HGFS/USB/EBS/AVML/4GiB | **미실행**. [실환경 인수 시험](../docs/acceptance.md)에서 별도로 수행 |
+
+테스트의 stat/findmnt/timeout/df 또는 `/proc` 경계를 모의 처리한 사실을 Linux 커널 FD 고정·매체 분리·I/O 중단 통과로 표현하지 않는다. 현재 VM/EC2에 접속 가능한 세션이 없으므로 실제 역할별 수집, Initial 300초, RO 공유 실행, 대용량/디스크 부족/강제 분리·긴 경로·실제 권한 거부는 아직 검증하지 않았다. 테스트 결과를 다시 수행하지 않고 날짜나 PASS를 갱신하지 않는다.
