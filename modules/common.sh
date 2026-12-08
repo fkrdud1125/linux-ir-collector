@@ -55,7 +55,11 @@ escape_line() {
     value=${value//$'\n'/\\n}
     value=${value//$'\r'/\\r}
     value=${value//$'\t'/\\t}
-    printf '%s' "$value"
+    if [[ ${2-} ]]; then
+        printf -v "$2" '%s' "$value"
+    else
+        printf '%s' "$value"
+    fi
 }
 
 record() {

@@ -36,6 +36,10 @@ PY
 fixture_fs=ext4
 fixture_mount=101
 fixture_child_mount=101
+fixture_replacement=''
+fixture_wrong_inode=''
+fixture_append=''
+fixture_rewrite=''
 host_tool() {
     local tool=$1; shift 2
     case $tool in
@@ -46,7 +50,13 @@ host_tool() {
                 *' ID '*) if [[ ${!#} == "$tmp/source/deep"* ]]; then printf '%s\n' "$fixture_child_mount"; else printf '%s\n' "$fixture_mount"; fi ;;
                 *) fail 'unexpected findmnt fixture request' ;;
             esac ;;
-        stat) python3 "$tmp/stat.py" "$@" ;;
+        stat)
+            if [[ ${!#} == "$fixture_proc/"* ]]; then
+                local view=${!#} target=${fixture_wrong_inode:-${source:-${path:-}}}
+                mkdir -p -- "${view%/*}"
+                ln -sf -- "$target" "$view"
+            fi
+            python3 "$tmp/stat.py" "$@" ;;
         date) printf '0\n' ;;
         *) fail "unexpected host command $tool" ;;
     esac
@@ -56,13 +66,16 @@ usb_tool() {
     case $tool in
         readlink) python3 -c 'import os,sys; print(os.path.realpath(sys.argv[-1]))' "$@" ;;
         stat)
-            if [[ ${!#} == "$fixture_proc/"* ]]; then
-                local view=${!#}
-                mkdir -p -- "${view%/*}"
-                ln -sf -- "${source:-${path:-}}" "$view"
-            fi
-            python3 "$tmp/stat.py" "$@" ;;
-        head) [[ $1 == -c ]] || fail 'unbounded fixture head'; /usr/bin/head -c "$2" "${!#}" ;;
+            python3 "$tmp/stat.py" "$@" || return 1
+            if [[ $1 == -c && $2 == '%d:%i' && $fixture_replacement && -f $fixture_replacement ]]; then
+                mv -- "$source" "$source.rotated"
+                mv -- "$fixture_replacement" "$source"
+            fi ;;
+        head)
+            [[ $1 == -c ]] || fail 'unbounded fixture head'
+            /usr/bin/head -c "$2" "${!#}" || return 1
+            if [[ $fixture_append ]]; then printf '%s' "$fixture_append" >> "${!#}"; fi
+            if [[ $fixture_rewrite ]]; then printf '%s' "$fixture_rewrite" > "${!#}"; fi ;;
         sha256sum) python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()+"  -")' ;;
         *) fail "unexpected applet $tool" ;;
     esac
@@ -98,7 +111,7 @@ make_inventory() {
     for item; do printf '0\t600\tfixture\t5\t%s\0' "$item"; done > "$work_dir/08_files/recent_changed.nul"
 }
 field() { awk -F '\t' -v row="$1" -v col="$2" 'NR==row {print $col}' "$work_dir/08_files/file_evidence.tsv"; }
-run_details() { file_details > "$work_dir/08_files/file_evidence.tsv"; }
+run_details() { file_details "$@" > "$work_dir/08_files/file_evidence.tsv"; }
 
 # Unapproved roots produce metadata and bounded source hashes, no contents.
 make_inventory unapproved "$tmp/source/one"
@@ -157,6 +170,23 @@ eq 0 "$(find "$work_dir/08_files/copies" -type f | wc -l | tr -d ' ')" 'special 
 make_inventory dedup "$tmp/source/one" "$tmp/source/one"
 rc 0 run_details
 eq 2 "$(wc -l < "$work_dir/08_files/file_evidence.tsv" | tr -d ' ')" 'deduplicated source record'
+
+# The broad search cannot use up the metadata budget before targeted lists.
+make_inventory priority "$tmp/source/one"
+printf '0\t600\tfixture\t5\t%s\0' "$tmp/source/two" > "$work_dir/08_files/temp_executable.nul"
+FILE_MAX_COUNT=1
+rc 5 run_details 2> "$tmp/priority.stderr"
+eq "$tmp/source/two" "$(field 2 1)" 'targeted candidates get the first bounded metadata rows'
+FILE_MAX_COUNT=100
+
+(
+    make_inventory budget "$tmp/source/one" "$tmp/source/two"
+    file_path_allowed() { SECONDS=$((SECONDS + 10)); return 1; }
+    rc 5 run_details 10 2> "$tmp/budget.stderr"
+    eq "$tmp/source/one" "$(field 2 1)" 'time budget keeps the completed row'
+    eq '' "$(field 3 1)" 'time budget stops before the next row'
+    rc 0 grep -q 'Metadata time budget reached after 1 candidates' "$tmp/budget.stderr"
+)
 
 # Model a >1000-entry metadata job without host I/O. Origin recording must
 # stay bounded per item and restore the caller's logging after completion.
@@ -223,6 +253,52 @@ eq 0 "$log_result" 'exact required log acquired without partial'
 eq collected "$(required_field 2 5)" 'exact required file collected'
 eq 1 "$(required_field 2 6)" 'exact file count recorded'
 eq "${log_hash[$tmp/source/one]}" "$(required_field 2 8)" 'required row uses captured hash'
+
+reset_logs rotation
+printf 'old' > "$tmp/source/audit.log"
+fixture_replacement="$tmp/source/audit.next"
+printf 'new audit log' > "$fixture_replacement"
+REQUIRED_LOGS=("$tmp/source/audit.log")
+rc 0 log_copy_one "${REQUIRED_LOGS[0]}"
+rc 0 write_required_logs
+eq 0 "$log_result" 'successful retry does not make the raw log partial'
+eq collected "$(required_field 2 5)" 'required rotated path acquired on retry'
+eq 1 "$(required_field 2 6)" 'rotation retry is recorded once'
+rc 0 cmp -s "${REQUIRED_LOGS[0]}" "$log_spool/00000001.bin"
+fixture_replacement=''
+
+reset_logs unsettled
+fixture_wrong_inode="$tmp/source/one"
+REQUIRED_LOGS=("$tmp/source/audit.log")
+rc 0 log_copy_one "${REQUIRED_LOGS[0]}"
+rc 0 write_required_logs
+eq 5 "$log_result" 'persistent mismatch remains partial after bounded retries'
+eq changed "$(required_field 2 5)" 'unmatched inode never satisfies the required log'
+eq 0 "$(required_field 2 6)" 'no bytes from wrong inode are acquired'
+fixture_wrong_inode=''
+
+reset_logs append
+printf 'initial log' > "$tmp/source/appending.log"
+fixture_append=' appended line'
+REQUIRED_LOGS=("$tmp/source/appending.log")
+rc 0 log_copy_one "${REQUIRED_LOGS[0]}"
+rc 0 write_required_logs
+eq collected "$(required_field 2 5)" 'successful bounded prefix is recorded for growing inode'
+eq 'same live inode grew; captured prefix rechecked' "$(required_field 2 9)" 'growth is disclosed'
+eq 'initial log' "$(cat "$log_spool/00000001.bin")" 'captured prefix is bounded at open'
+eq 'initial log appended line appended line' "$(cat "${REQUIRED_LOGS[0]}")" 'both prefix reads tolerate live growth'
+fixture_append=''
+
+reset_logs rewrite
+printf 'initial log' > "$tmp/source/rewritten.log"
+fixture_rewrite='different prefix and larger file'
+REQUIRED_LOGS=("$tmp/source/rewritten.log")
+rc 0 log_copy_one "${REQUIRED_LOGS[0]}"
+rc 0 write_required_logs
+eq 5 "$log_result" 'size growth with a changed prefix is partial'
+eq live_changed "$(required_field 2 5)" 'prefix mismatch stays visible'
+eq 'initial log' "$(cat "$log_spool/00000001.bin")" 'changed copy is preserved for review'
+fixture_rewrite=''
 
 reset_logs perfile
 LOG_MAX_BYTES=4

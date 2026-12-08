@@ -15,7 +15,7 @@ source "$tool_dir/modules/media.sh"
 source "$tool_dir/modules/logs.sh"
 source "$tool_dir/modules/files.sh"
 
-COLLECTOR_VERSION=5.2.3
+COLLECTOR_VERSION=5.2.4
 export COLLECTOR_PROFILE=local
 
 usage() {
@@ -238,8 +238,8 @@ collect() {
     if [[ $mode == in-depth ]]; then
         collect_accounts
         collect_persistence
-        collect_files
         collect_logs
+        collect_files
         collect_integrity
     fi
     fi

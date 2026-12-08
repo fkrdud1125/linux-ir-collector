@@ -32,8 +32,8 @@ log_scope_roots() {
     local root
     local -A seen_roots=()
     paths=()
-    for root in "$SYSTEM_LOG_ROOT" "$SYSTEM_LOG_ROOT/journal" "$RUNTIME_JOURNAL_ROOT" \
-        "${WEB_LOG_DIRS[@]}" "${SERVICE_LOG_ROOTS[@]}" "${REQUIRED_LOGS[@]}" "${OPTIONAL_LOGS[@]}"; do
+    for root in "${REQUIRED_LOGS[@]}" "$SYSTEM_LOG_ROOT" "$SYSTEM_LOG_ROOT/journal" "$RUNTIME_JOURNAL_ROOT" \
+        "${WEB_LOG_DIRS[@]}" "${SERVICE_LOG_ROOTS[@]}" "${OPTIONAL_LOGS[@]}"; do
         [[ $root == /* && $root != / ]] || continue
         root=${root%/}
         [[ ! ${seen_roots[$root]+yes} ]] || continue
@@ -51,8 +51,10 @@ log_skip_one() {
 }
 
 log_copy_one() {
-    local source=$1 info before after opened source_fd source_pid=$BASHPID
-    local size captured member digest state=collected why='bounded live copy; source may change'
+    local source=$1 info identity after source_fd source_pid=$BASHPID fd_path attempt
+    local device inode size mtime ctime after_device after_inode after_size
+    local captured member digest confirmed_digest state=collected why='bounded live copy; source may change' open_state=changed
+    local open_reason='source identity changed during open'
     [[ ! ${log_seen[$source]+yes} ]] || return 0
     log_seen[$source]=1
     log_state[$source]=unsupported
@@ -76,45 +78,72 @@ log_copy_one() {
         log_stop=1; log_skip_one "$source" limit 'file count cap'; return $?
     fi
     log_count=$((log_count + 1))
-    info=$(host_tool stat 'raw log metadata incl birth time where supported' -c $'%F\t%s\t%U\t%G\t%a\t%i\t%Y\t%Z\t%X\t%w' -- "$source") || {
-        log_skip_one "$source" denied 'source stat failed'; return $?;
-    }
-    size=$(usb_tool stat -c %s -- "$source") || { log_skip_one "$source" failed 'source size failed'; return $?; }
-    [[ $size =~ ^[0-9]+$ ]] || { log_skip_one "$source" failed 'invalid source size'; return $?; }
-    printf '%s\t%s\t%s\0' "$info" "$(now)" "$source" >> "$work_dir/09_logs/source_metadata.nul" || return 1
+    # Rotation can replace the path before open. Retry the checked path, and
+    # take size and timestamps from the pinned inode. Ordinary appends before
+    # opening do not make the inode a different source.
+    for attempt in 1 2 3; do
+        if (( attempt > 1 )); then
+            [[ -f $source ]] && log_source_allowed "$source" "${active_log_root:-}" || break
+        fi
+        identity=$(usb_tool stat -c '%d:%i' -- "$source" 2>/dev/null) || continue
+        if ! { exec {source_fd}< "$source"; } 2>/dev/null; then
+            open_state=denied; open_reason='source open failed'
+            continue
+        fi
+        fd_path="/proc/$source_pid/fd/$source_fd"
+        if info=$(host_tool stat 'raw log metadata from opened file' -L \
+            -c $'%d\t%F\t%s\t%U\t%G\t%a\t%i\t%Y\t%Z\t%X\t%w' -- "$fd_path" 2>/dev/null) && [[ -f $fd_path ]]; then
+            IFS=$'\t' read -r device _ size _ _ _ inode mtime ctime _ <<< "$info"
+            if [[ $identity == "$device:$inode" && $size =~ ^[0-9]+$ ]]; then break; fi
+        fi
+        exec {source_fd}<&-
+        fd_path=''
+        open_state=changed; open_reason='source identity changed during open'
+    done
+    if [[ -z ${fd_path:-} ]]; then
+        log_skip_one "$source" "$open_state" "$open_reason"; return $?
+    fi
+    printf '%s\t%s\t%s\0' "${info#*$'\t'}" "$(now)" "$source" >> "$work_dir/09_logs/source_metadata.nul" ||
+        { exec {source_fd}<&-; return 1; }
     if (( size == 0 )); then
-        printf '0\t0\t0\t0\t%s\0' "$source" >> "$work_dir/09_logs/empty_log_candidates.nul" || return 1
+        printf '0\t0\t0\t0\t%s\0' "$source" >> "$work_dir/09_logs/empty_log_candidates.nul" ||
+            { exec {source_fd}<&-; return 1; }
     fi
     if (( size > LOG_MAX_BYTES || log_total + size > LOG_TOTAL_BYTES )); then
+        exec {source_fd}<&-
         log_skip_one "$source" limit 'per-file or total byte cap' "$size"; return $?
     fi
     local available
-    available=$(free_kib "$work_dir") || return 1
+    available=$(free_kib "$work_dir") || { exec {source_fd}<&-; return 1; }
     if (( available * 1024 < 3 * size + 67108864 )); then
+        exec {source_fd}<&-
         log_stop=1; log_skip_one "$source" no_space 'raw copy/archive reserve' "$size"; return $?
     fi
-    before=$(usb_tool stat -c '%d:%i:%s:%Y:%Z' -- "$source") || return 1
-    if ! exec {source_fd}< "$source"; then
-        log_skip_one "$source" denied 'open failed' "$size"; return $?
-    fi
-    opened=$(usb_tool stat -L -c '%d:%i:%s:%Y:%Z' -- "/proc/$source_pid/fd/$source_fd") || opened=''
-    if [[ $opened != "$before" || ! -f /proc/$source_pid/fd/$source_fd ]]; then
-        exec {source_fd}<&-
-        log_skip_one "$source" changed 'inode changed during open' "$size"; return $?
-    fi
     printf -v member '%08d.bin' "$log_count"
-    if ! usb_tool head -c "$size" -- "/proc/$source_pid/fd/$source_fd" > "$log_spool/$member.partial"; then
+    if ! usb_tool head -c "$size" -- "$fd_path" > "$log_spool/$member.partial"; then
         state=failed; why='bounded copy failed; partial staging retained'; log_result=5
     fi
-    exec {source_fd}<&-
     captured=$(usb_tool stat -c %s -- "$log_spool/$member.partial") || captured=-1
     digest=$(usb_tool sha256sum < "$log_spool/$member.partial") || digest=''
     digest=${digest%% *}
     if [[ ! $digest =~ ^[0-9a-f]{64}$ || $captured != "$size" ]]; then
         state=failed; why='copy size/hash failed; partial staging retained'; log_result=5
     fi
-    after=$(usb_tool stat -c '%d:%i:%s:%Y:%Z' -- "$source") || after=''
-    if [[ $state == collected && $after != "$before" ]]; then state=live_changed; why='source metadata changed during acquisition'; log_result=5; fi
+    after=$(usb_tool stat -c '%d:%i:%s:%Y:%Z' -- "$source" 2>/dev/null) || after=''
+    IFS=: read -r after_device after_inode after_size _ <<< "$after"
+    if [[ $state == collected && $after != "$identity:$size:$mtime:$ctime" ]]; then
+        confirmed_digest=''
+        # A larger size alone cannot establish that the captured prefix stayed intact.
+        if [[ $after_device:$after_inode == "$identity" && $after_size =~ ^[0-9]+$ ]] && (( after_size > size )); then
+            confirmed_digest=$(usb_tool head -c "$size" -- "$fd_path" | usb_tool sha256sum) || confirmed_digest=''
+        fi
+        if [[ ${confirmed_digest%% *} == "$digest" && $source -ef $fd_path && ! -L $source ]]; then
+            why='same live inode grew; captured prefix rechecked'
+        else
+            state=live_changed; why='source replaced, truncated or metadata changed during acquisition'; log_result=5
+        fi
+    fi
+    exec {source_fd}<&-
     if [[ $state == collected || $state == live_changed ]]; then
         mv -- "$log_spool/$member.partial" "$log_spool/$member" || return 1
         log_storage[$source]="09_logs/var_log.tar#$member"

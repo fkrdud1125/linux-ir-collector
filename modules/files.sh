@@ -21,22 +21,11 @@ file_canonical_source() {
 
 # Exclude every shared/network mount and the kit and output independently.
 file_path_allowed() {
-    local path=$1 root fs raw decoded mount_table
-    mount_table=${file_mount_table-}
-    if [[ -z $mount_table ]]; then
-        mount_table=$(host_tool findmnt 'file-copy mount exclusions' -rn -o FSTYPE,TARGET) || return 1
-    fi
-    for root in /proc /sys /snap "$tool_dir" "${output_display:-$output_dir}" "${EXCLUDED_PATHS[@]}"; do
+    local path=$1 root
+    for root in "${file_blocked_roots[@]}"; do
         [[ -n $root && $root != / ]] || continue
         [[ $path != "$root" && $path != "$root/"* ]] || return 1
     done
-    while read -r fs raw; do
-        case $fs in
-            nfs*|cifs|smb*|ceph|9p|afs|davfs*|glusterfs|fuse*|vmhgfs*|hgfs*|lustre|gpfs|virtiofs|autofs)
-                printf -v decoded '%b' "$raw"
-                [[ $path != "$decoded" && $path != "$decoded/"* ]] || return 1 ;;
-        esac
-    done <<< "$mount_table"
     file_canonical_source "$path"
 }
 
@@ -61,7 +50,7 @@ file_copy_approved() {
 # Caller owns row variables. Pin the opened inode, cap reads at the observed
 # size, and compare identities before/after. Live bytes are not a snapshot.
 file_capture_content() {
-    local before after opened source_fd eligible=0 actual_size source_pid=$BASHPID
+    local before=$identity after opened source_fd eligible=0 actual_size source_pid=$BASHPID fd_path
     if file_copy_approved "$path" && \
         { (( mtime >= cutoff || ctime >= cutoff )) || \
           { [[ $path == /tmp/* || $path == /var/tmp/* || $path == /dev/shm/* ]] && [[ -x $path ]]; }; }; then
@@ -72,13 +61,15 @@ file_capture_content() {
         if (( eligible )); then status=copy_limit; reason="$kind; approved copy exceeds byte cap"; result=5; fi
         return
     fi
-    before=$(usb_tool stat -c '%d:%i:%s:%y:%z' -- "$path") || { status=unavailable; result=5; return; }
     if ! exec {source_fd}< "$path"; then status=denied; reason="$kind; open failed"; result=5; return; fi
-    opened=$(usb_tool stat -L -c '%d:%i:%s:%y:%z' -- "/proc/$source_pid/fd/$source_fd") || opened=''
-    if [[ $opened != "$before" || ! -f /proc/$source_pid/fd/$source_fd ]]; then
-        status=changed; reason="$kind; inode changed during open"; result=5
+    fd_path="/proc/$source_pid/fd/$source_fd"
+    opened=$(host_tool stat 'opened file identity' -L -c '%d:%i:%s:%y:%z' -- "$fd_path") || opened=''
+    if [[ $opened != "$before" || ! -f $fd_path ]]; then
+        exec {source_fd}<&-
+        status=changed; reason="$kind; source identity or metadata changed during open"; result=5
+        return
     else
-        digest=$(usb_tool head -c "$size" -- "/proc/$source_pid/fd/$source_fd" | usb_tool sha256sum) || digest=''
+        digest=$(usb_tool head -c "$size" -- "$fd_path" | usb_tool sha256sum) || digest=''
         digest=${digest%% *}; hashed=$((hashed + size))
         [[ $digest =~ ^[0-9a-f]{64}$ ]] || { status=failed; reason="$kind; source hash failed"; result=5; }
         if (( eligible )); then
@@ -86,7 +77,7 @@ file_capture_content() {
                 status=copy_limit; reason="$kind; total copy byte cap"; result=5
             else
                 printf -v dest '08_files/copies/%06d.bin' "$count"
-                if usb_tool head -c "$size" -- "/proc/$source_pid/fd/$source_fd" > "$work_dir/$dest.partial"; then
+                if usb_tool head -c "$size" -- "$fd_path" > "$work_dir/$dest.partial"; then
                     copy_digest=$(usb_tool sha256sum < "$work_dir/$dest.partial") || copy_digest=''
                     copy_digest=${copy_digest%% *}
                     actual_size=$(usb_tool stat -c %s -- "$work_dir/$dest.partial") || actual_size=''
@@ -103,7 +94,7 @@ file_capture_content() {
         fi
     fi
     exec {source_fd}<&-
-    after=$(usb_tool stat -c '%d:%i:%s:%y:%z' -- "$path") || after=''
+    after=$(host_tool stat 'file identity after acquisition' -c '%d:%i:%s:%y:%z' -- "$path") || after=''
     if [[ $before != "$after" ]] || ! file_canonical_source "$path" || \
         { [[ -n $copy_digest && -n $digest ]] && [[ $copy_digest != "$digest" ]]; }; then
         status=changed; reason="$kind; live source changed; copy hash identifies captured bytes only"; digest=''; result=5
@@ -111,10 +102,15 @@ file_capture_content() {
 }
 
 file_details() {
-    local list row path field kind count=0 total=0 hashed=0 result=0 cutoff metadata
+    local list row path field kind count=0 total=0 hashed=0 result=0 cutoff metadata identity
     local digest copy_digest dest status reason size mode inode owner group mtime ctime atime birth type acquired
     local -A seen=()
-    local file_mount_table
+    local file_mount_table fs raw decoded TZ=UTC0
+    local -a file_blocked_roots=(/proc /sys /snap "$tool_dir" "${output_display:-$output_dir}" "${EXCLUDED_PATHS[@]}")
+    local detail_seconds=${1:-${FILE_DETAIL_SECONDS:-$FILE_SCAN_SECONDS}} stop_at
+    # Leave time for a graceful partial result before the external hard timeout.
+    stop_at=$((SECONDS + detail_seconds - 5))
+    (( detail_seconds > 5 )) || stop_at=$((SECONDS + detail_seconds))
     # Record origins once for this evidence item, rather than reopening the HGFS
     # tools log for every stat/readlink/hash. Scope the suppression to this job.
     local tools_log=${tools_log:-} origin_tool origin_path
@@ -127,12 +123,20 @@ file_details() {
     done
     tools_log=''
     file_mount_table=$(host_tool findmnt 'file metadata shared-mount exclusions' -rn -o FSTYPE,TARGET) || return 1
+    while read -r fs raw; do
+        case $fs in
+            nfs*|cifs|smb*|ceph|9p|afs|davfs*|glusterfs|fuse*|vmhgfs*|hgfs*|lustre|gpfs|virtiofs|autofs)
+                printf -v decoded '%b' "$raw"
+                file_blocked_roots+=("$decoded") ;;
+        esac
+    done <<< "$file_mount_table"
     cutoff=$(host_tool date 'file evidence cutoff in UTC' -u -d "$since" +%s) || return 1
     mkdir -p -- "$work_dir/08_files/copies" || return 1
     printf 'SourcePath\tType\tSizeBytes\tOwner\tGroup\tMode\tInode\tMtime_epoch\tCtime_epoch\tAtime_epoch\tBirthTime\tAcquisitionTime_UTC\tSourceSHA256\tCopySHA256\tStatus\tReason\tStoragePath\n'
-    for list in "$work_dir"/08_files/*.nul; do
+    # Review targeted candidate lists before the broad recent-change list.
+    for kind in temp_executable dev_regular suid_sgid web_recent web_account_files hidden recent_changed; do
+        list="$work_dir/08_files/$kind.nul"
         [[ -f $list && ! -L $list ]] || continue
-        kind=${list##*/}; kind=${kind%.nul}
         while IFS= read -r -d '' row; do
             path=$row
             for field in 1 2 3 4; do
@@ -140,30 +144,37 @@ file_details() {
                 path=${path#*$'\t'}
             done
             [[ $path == /* && ! ${seen[$path]+yes} ]] || continue
+            if (( SECONDS >= stop_at )); then
+                printf 'Metadata time budget reached after %s candidates; partial inventory.\n' "$count" >&2
+                return 5
+            fi
             if (( count >= FILE_MAX_COUNT )); then
                 printf 'Metadata count cap reached (%s); partial inventory.\n' "$FILE_MAX_COUNT" >&2
                 return 5
             fi
             seen[$path]=1; count=$((count + 1))
-            acquired=$(now); status=metadata; reason=$kind; dest=''; digest=''; copy_digest=''
+            printf -v acquired '%(%Y-%m-%dT%H:%M:%SZ)T' -1
+            status=metadata; reason=$kind; dest=''; digest=''; copy_digest=''
             size=''; mode=''; inode=''; owner=''; group=''; mtime=''; ctime=''; atime=''; birth=''; type=''
             if ! file_path_allowed "$path"; then
                 status=excluded; reason="$kind; symlink/noncanonical/excluded path"
             elif ! metadata=$(host_tool stat 'full metadata; birth time may be unsupported' \
-                -c $'%F\t%s\t%U\t%G\t%a\t%i\t%Y\t%Z\t%X\t%w' -- "$path"); then
+                -c $'%F\t%s\t%U\t%G\t%a\t%i\t%Y\t%Z\t%X\t%w\t%d:%i:%s:%y:%z' -- "$path"); then
                 status=unavailable; reason="$kind; disappeared or metadata denied"; result=5
             else
-                IFS=$'\t' read -r type size owner group mode inode mtime ctime atime birth <<< "$metadata"
+                IFS=$'\t' read -r type size owner group mode inode mtime ctime atime birth identity <<< "$metadata"
                 if [[ -f $path && ! -L $path && $size =~ ^[0-9]+$ ]]; then
                     file_capture_content
                 else
                     status=metadata_only; reason="$kind; nonregular content excluded"
                 fi
             fi
+            for field in path type owner group birth reason dest; do
+                escape_line "${!field}" "$field"
+            done
             printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-                "$(escape_line "$path")" "$(escape_line "$type")" "$size" "$(escape_line "$owner")" "$(escape_line "$group")" \
-                "$mode" "$inode" "$mtime" "$ctime" "$atime" "$(escape_line "$birth")" "$acquired" "$digest" "$copy_digest" \
-                "$status" "$(escape_line "$reason")" "$(escape_line "$dest")" || return 1
+                "$path" "$type" "$size" "$owner" "$group" "$mode" "$inode" "$mtime" "$ctime" "$atime" "$birth" \
+                "$acquired" "$digest" "$copy_digest" "$status" "$reason" "$dest" || return 1
         done < "$list"
     done
     return "$result"

@@ -202,6 +202,7 @@ collect_persistence() {
 }
 
 collect_files() {
+    local detail_seconds=${FILE_DETAIL_SECONDS:-$FILE_SCAN_SECONDS}
     probe 08_files/recent_changed.nul "$FILE_SCAN_SECONDS" job find_candidates recent "$since"
     probe 08_files/suid_sgid.nul "$FILE_SCAN_SECONDS" job find_candidates privileged
     probe 08_files/hidden.nul "$FILE_SCAN_SECONDS" job find_candidates hidden
@@ -209,7 +210,7 @@ collect_files() {
     probe 08_files/temp_executable.nul "$FILE_SCAN_SECONDS" job find_candidates temp
     probe 08_files/web_recent.nul "$FILE_SCAN_SECONDS" job find_candidates web "$since"
     probe 08_files/web_account_files.nul "$FILE_SCAN_SECONDS" job find_candidates web_owner
-    probe 08_files/file_evidence.tsv "${FILE_DETAIL_SECONDS:-$FILE_SCAN_SECONDS}" job file_details
+    probe 08_files/file_evidence.tsv "$detail_seconds" job file_details "$detail_seconds"
 }
 
 find_candidates() {
@@ -235,7 +236,7 @@ find_candidates() {
         esac
     done
     case $kind in
-        recent) roots=(/ "${required_roots[@]}" "${FILE_SCAN_ROOTS[@]}"); filter=(-type f -newerct "$cutoff") ;;
+        recent) roots=("${required_roots[@]}" "${FILE_SCAN_ROOTS[@]}" /); filter=(-type f -newerct "$cutoff") ;;
         privileged) roots=(/ "${required_roots[@]}" "${FILE_SCAN_ROOTS[@]}"); filter=(-type f '(' -perm -4000 -o -perm -2000 ')') ;;
         hidden) roots=(/ "${required_roots[@]}" "${FILE_SCAN_ROOTS[@]}"); filter=('(' -type f -o -type d ')' -name '.*') ;;
         dev_regular) roots=(/dev); filter=(-type f) ;;
