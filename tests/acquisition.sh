@@ -26,12 +26,22 @@ mkdir -p -- "$tmp/source/deep/nested" "$tmp/kit" "$tmp/output" "$tmp/shared"
 cat > "$tmp/stat.py" <<'PY'
 import os, sys, stat, pwd, grp
 args=sys.argv[1:]; follow='-L' in args
-fmt=args[args.index('-c')+1]; path=args[-1]
-s=os.stat(path,follow_symlinks=follow)
-type_='regular file' if stat.S_ISREG(s.st_mode) else 'directory' if stat.S_ISDIR(s.st_mode) else 'fifo' if stat.S_ISFIFO(s.st_mode) else 'symbolic link' if stat.S_ISLNK(s.st_mode) else 'other'
-values={'F':type_,'s':str(s.st_size),'U':pwd.getpwuid(s.st_uid).pw_name,'G':grp.getgrgid(s.st_gid).gr_name,'a':oct(stat.S_IMODE(s.st_mode))[2:],'i':str(s.st_ino),'d':str(s.st_dev),'Y':str(int(s.st_mtime)),'Z':str(int(s.st_ctime)),'X':str(int(s.st_atime)),'y':str(s.st_mtime_ns),'z':str(s.st_ctime_ns),'w':'-'}
+batch='--printf' in args
+fmt=args[args.index('--printf' if batch else '-c')+1]
+paths=args[args.index('--')+1:]
 import re
-print(re.sub(r'%([FsUGaidYZXYZyzw])',lambda m:values[m[1]],fmt))
+rc=0
+for path in paths:
+    try:
+        s=os.stat(path,follow_symlinks=follow)
+    except OSError:
+        rc=1
+        continue
+    type_='regular file' if stat.S_ISREG(s.st_mode) else 'directory' if stat.S_ISDIR(s.st_mode) else 'fifo' if stat.S_ISFIFO(s.st_mode) else 'symbolic link' if stat.S_ISLNK(s.st_mode) else 'other'
+    values={'n':path,'F':type_,'s':str(s.st_size),'U':pwd.getpwuid(s.st_uid).pw_name,'G':grp.getgrgid(s.st_gid).gr_name,'a':oct(stat.S_IMODE(s.st_mode))[2:],'i':str(s.st_ino),'d':str(s.st_dev),'Y':str(int(s.st_mtime)),'Z':str(int(s.st_ctime)),'X':str(int(s.st_atime)),'y':str(s.st_mtime_ns),'z':str(s.st_ctime_ns),'w':'-'}
+    template=fmt.replace(r'\0','\0').replace(r'\t','\t') if batch else fmt+'\n'
+    sys.stdout.buffer.write(os.fsencode(re.sub(r'%([nFsUGaidYZXYZyzw])',lambda m:values[m[1]],template)))
+sys.exit(rc)
 PY
 fixture_fs=ext4
 fixture_mount=101
@@ -57,6 +67,7 @@ host_tool() {
                 ln -sf -- "$target" "$view"
             fi
             python3 "$tmp/stat.py" "$@" ;;
+        realpath) python3 -c 'import os,sys; sys.stdout.buffer.write(b"".join(os.fsencode(os.path.realpath(x))+b"\0" for x in sys.argv[1:]))' "${@:3}" ;;
         date) printf '0\n' ;;
         *) fail "unexpected host command $tool" ;;
     esac
@@ -99,6 +110,7 @@ printf 'secret' > "$tool_dir/kitfile"
 printf 'result' > "$output_dir/outputfile"
 printf 'remote' > "$tmp/shared/remote"
 ln -s -- "$tmp/source/one" "$tmp/source/link"
+ln -s -- "$tmp/shared" "$tmp/source/alias"
 mkfifo "$tmp/source/pipe"
 unusual="$tmp/source/"$'odd\tname\nline'
 printf 'delta' > "$unusual"
@@ -160,10 +172,10 @@ rc 0 run_details
 eq metadata "$(field 2 15)" 'separate mount excluded from root approval'
 fixture_child_mount=101
 
-make_inventory excluded "$tool_dir/kitfile" "$output_dir/outputfile" "$tmp/shared/remote" "$tmp/source/link" "$tmp/source/pipe"
+make_inventory excluded "$tool_dir/kitfile" "$output_dir/outputfile" "$tmp/shared/remote" "$tmp/source/link" "$tmp/source/alias/remote" "$tmp/source/pipe"
 rc 0 run_details
-for row in 2 3 4 5; do eq excluded "$(field "$row" 15)" 'kit/output/shared/symlink path excluded'; done
-eq metadata_only "$(field 6 15)" 'FIFO records metadata without opening contents'
+for row in 2 3 4 5 6; do eq excluded "$(field "$row" 15)" 'kit/output/shared/symlink path excluded'; done
+eq metadata_only "$(field 7 15)" 'FIFO records metadata without opening contents'
 eq 0 "$(find "$work_dir/08_files/copies" -type f | wc -l | tr -d ' ')" 'special and excluded paths not copied'
 
 # Duplicate source observations collapse into one metadata record.
@@ -181,45 +193,75 @@ FILE_MAX_COUNT=100
 
 (
     make_inventory budget "$tmp/source/one" "$tmp/source/two"
-    file_path_allowed() { SECONDS=$((SECONDS + 10)); return 1; }
+    file_capture_content() { SECONDS=$((SECONDS + 10)); }
     rc 5 run_details 10 2> "$tmp/budget.stderr"
     eq "$tmp/source/one" "$(field 2 1)" 'time budget keeps the completed row'
     eq '' "$(field 3 1)" 'time budget stops before the next row'
     rc 0 grep -q 'Metadata time budget reached after 1 candidates' "$tmp/budget.stderr"
 )
 
+COPY_ROOTS=()
+make_inventory missing "$tmp/source/one" "$tmp/source/missing" "$tmp/source/deep/nested/three"
+rc 5 run_details
+eq unavailable "$(field 3 15)" 'failed stat for a middle path is preserved'
+eq 7 "$(field 4 3)" 'later stat output stays keyed to its own path'
+
+make_inventory optional_time "$tmp/source/one"
+rc 0 run_details 2
+eq hash_limit "$(field 2 15)" 'optional hash budget does not stop metadata acquisition'
+eq 5 "$(field 2 3)" 'time-limited optional hash keeps metadata'
+
+make_inventory optional_changed "$tmp/source/one"
+fixture_wrong_inode="$tmp/source/two"
+rc 0 run_details
+eq changed "$(field 2 15)" 'live optional hash changes are reported without claiming a hash'
+eq '' "$(field 2 13)" 'optional live change has no source hash'
+COPY_ROOTS=("$tmp/source")
+make_inventory approved_changed "$tmp/source/one"
+rc 5 run_details
+eq changed "$(field 2 15)" 'a live change remains partial for approved acquisition'
+fixture_wrong_inode=''
+
 # Model a >1000-entry metadata job without host I/O. Origin recording must
 # stay bounded per item and restore the caller's logging after completion.
 (
     COPY_ROOTS=()
-    FILE_MAX_COUNT=1100
+    FILE_MAX_COUNT=10000
+    local_count=12050
     work_dir="$tmp/large_details"
     mkdir -p -- "$work_dir/08_files"
-    for ((i=0; i<1101; i++)); do
+    for ((i=0; i<local_count; i++)); do
         printf '0\t600\tfixture\t0\t/fixture/item-%s\0' "$i"
-    done > "$work_dir/08_files/recent_changed.nul"
+    done > "$work_dir/08_files/fixture.nul"
+    FILE_MAX_COUNT=0 candidate_limit < "$work_dir/08_files/fixture.nul" > "$work_dir/08_files/recent_changed.nul"
+    rc 0 cmp -s "$work_dir/08_files/fixture.nul" "$work_dir/08_files/recent_changed.nul"
     tools_log="$tmp/detail-origins.tsv"
     : > "$tools_log"
     origin_log=$tools_log
     host_tool() {
-        local tool=$1; shift 2
+        local tool=$1 item; shift 2
         tool_origin HOST "$tool" 'mock detail boundary'
         case $tool in
             findmnt) printf 'ext4 /\n' ;;
             date) printf '0\n' ;;
-            stat) printf 'regular file\t0\tfixture\tfixture\t600\t1\t0\t0\t0\t-\n' ;;
+            realpath) printf '%s\0' "${@:3}" ;;
+            stat)
+                for item in "${@:4}"; do
+                    printf '%s\0regular file\t0\tfixture\tfixture\t600\t1\t0\t0\t0\t-\t1:1:0:0:0\0' "$item"
+                done ;;
             *) fail "unexpected detail tool $tool" ;;
         esac
     }
-    file_path_allowed() { return 0; }
+    file_capture_content() { return 0; }
     rc 5 run_details 2> "$tmp/detail-cap.stderr"
-    eq 1101 "$(wc -l < "$work_dir/08_files/file_evidence.tsv" | tr -d ' ')" '1000+ metadata records retained before explicit cap'
-    eq 7 "$(wc -l < "$origin_log" | tr -d ' ')" 'tool origins logged once per detail job'
+    eq 10001 "$(wc -l < "$work_dir/08_files/file_evidence.tsv" | tr -d ' ')" 'explicit 10000-row cap still honored'
+    eq 8 "$(wc -l < "$origin_log" | tr -d ' ')" 'tool origins logged once per detail job'
     eq "$origin_log" "$tools_log" 'caller tool logging restored'
-    FILE_MAX_COUNT=1101
+    FILE_MAX_COUNT=0
     rc 0 run_details
-    eq 1102 "$(wc -l < "$work_dir/08_files/file_evidence.tsv" | tr -d ' ')" 'exact extended inventory completes'
-    printf 'PASS: 1101-entry metadata fixture, explicit overflow, seven scoped tool origins and restored caller logging.\n'
+    eq 12051 "$(wc -l < "$work_dir/08_files/file_evidence.tsv" | tr -d ' ')" 'all 12050 metadata observations are retained'
+    eq /fixture/item-12049 "$(field 12051 1)" 'last candidate survives beyond former cap'
+    printf 'PASS: 12050 candidates and metadata rows; explicit limit and scoped tool origins.\n'
 )
 
 # Same bounded raw-log copy body with only /proc transport adapted to fixtures.

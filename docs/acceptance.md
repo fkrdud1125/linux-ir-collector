@@ -221,8 +221,8 @@ GNU `sha256sum`을 쓰는 신뢰 호스트 기준 명령이다. macOS 기본 `sh
 수집기 결과만으로 EBS 스냅샷, VMware 디스크/VMDK, ALB S3, VPC Flow Logs, CloudTrail, 중앙 DNS, 다른 호스트의 Wazuh 로그 확보가 끝났다고 표시하지 않는다. 각 별도 획득의 증거 ID·시각·원본 저장 위치·해시·인수자를 별도 대장에 남긴다. 실제 VM 시험을 마치기 전 배포 준비 상태는 **실환경 검증 대기**이다.
 
 
-## 5.2.3 API In-depth 재시험 (미실행)
+## DB·API In-depth 10,000건 초과 재시험 (미실행)
 
-기존 API-D-001 결과를 보관하고 새 Case API-D-002로 동일한 api/in-depth/no-memdump/days=7/HGFS 수집을 실행한다. 최종 status.txt, .work/collection.txt 및 results.tsv에서 08_files/recent_changed.nul과 file_evidence.tsv의 상태를 확인한다. .work/applied-config.sh에서 실제 FILE_MAX_COUNT=10000, FILE_DETAIL_SECONDS=600을 확인하고 FILE_SCAN_SECONDS=90은 유지되는지 확인한다. 사설 설정에서는 FILE_INDEPTH_MAX_COUNT와 FILE_INDEPTH_DETAIL_SECONDS를 준비 호스트에서 조정할 수 있다. In-depth의 FILE_MAX_COUNT는 이 전용 설정에서 결정한다.
+기존 시험 결과를 보관하고 DB와 API에서 새 사건 ID로 In-depth를 실행한다. 이전 시험과 동일한 7일 범위, VMware 공유폴더, 메모리 별도 획득 조건을 사용한다. `.work/applied-config.sh`에서 `FILE_MAX_COUNT=0`, `FILE_DETAIL_SECONDS=600`, `FILE_SCAN_SECONDS=90`을 확인한다.
 
-새 한도에 도달하거나 실제 시간 초과가 발생하면 여전히 PARTIAL이다. 이를 무시하거나 무제한으로 해제하지 않는다. 모든 원본 파일의 복사를 뜻하지 않으며 --copy-root 없는 일반 파일 조사는 메타데이터와 제한된 해시 중심이다. 필수 로그의 확보, 아카이브/내부 SHA256SUMS 및 evidence.tsv 크기·해시를 별도로 다시 확인한다.
+`.work/08_files/recent_changed.nul`과 `.work/08_files/file_evidence.tsv`의 레코드 수가 이전 상한 10,000건을 넘어 유지되는지 확인한다. 최근 변경 범위가 달라 10,000건을 넘지 않으면 대량 무해 시험 파일을 준비한 별도 복제본에서 검증한다. 두 작업이 `.work/results.tsv`에서 완료됐는지, 선택적 해시 한도에 든 행도 메타데이터와 사유를 보존하는지 확인한다. 양의 개수 상한을 명시한 시험이나 실제 시간 초과는 `PARTIAL`이어야 한다. DB 현재 `audit.log`를 포함한 필수 로그와 최종 압축본 및 내부 `SHA256SUMS`의 검증을 완료한다.

@@ -136,6 +136,9 @@ expect_status 0 candidate_limit < "$tmp/exact.nul" > "$tmp/exact.result"
 expect_status 0 cmp -s "$tmp/exact.nul" "$tmp/exact.result"
 expect_status 5 candidate_limit < "$tmp/overflow.nul" > "$tmp/overflow.result" 2>/dev/null
 expect_status 0 cmp -s "$tmp/exact.nul" "$tmp/overflow.result"
+FILE_MAX_COUNT=0
+expect_status 0 candidate_limit < "$tmp/overflow.nul" > "$tmp/overflow.result"
+expect_status 0 cmp -s "$tmp/overflow.nul" "$tmp/overflow.result"
 
 # In-depth has its own bounded candidate/detail budget; Initial stays unchanged.
 reset_config
@@ -145,8 +148,9 @@ assert_eq 1000 "$FILE_MAX_COUNT" 'Initial candidate bound unchanged'
 assert_eq 90 "$FILE_DETAIL_SECONDS" 'Initial file detail timeout unchanged'
 mode=in-depth
 configure_file_mode
-assert_eq 10000 "$FILE_MAX_COUNT" 'In-depth bounded candidate budget'
+assert_eq 0 "$FILE_MAX_COUNT" 'In-depth defaults to no candidate count cap'
 assert_eq 600 "$FILE_DETAIL_SECONDS" 'In-depth bounded metadata budget'
+expect_status 0 validate_config
 FILE_INDEPTH_MAX_COUNT=1200
 FILE_INDEPTH_DETAIL_SECONDS=240
 configure_file_mode

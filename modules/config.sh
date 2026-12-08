@@ -36,7 +36,9 @@ load_profiles() {
             case $key in
                 RESET_LOGS)
                     if [[ $name == site && $value == 1 ]]; then REQUIRED_LOGS=(); OPTIONAL_LOGS=(); SERVICE_LOG_ROOTS=(); else profile_issues+=("$name:$line_no invalid reset"); fi ;;
-                FILE_MAX_BYTES|FILE_TOTAL_BYTES|FILE_MAX_COUNT|FILE_MAX_DEPTH|FILE_SCAN_SECONDS|FILE_INDEPTH_MAX_COUNT|FILE_INDEPTH_DETAIL_SECONDS|LOG_MAX_BYTES|LOG_TOTAL_BYTES|LOG_MAX_COUNT|LOG_MAX_DEPTH)
+                FILE_INDEPTH_MAX_COUNT)
+                    if [[ $value =~ ^(0|[1-9][0-9]{0,11})$ ]]; then FILE_INDEPTH_MAX_COUNT=$value; else profile_issues+=("$name:$line_no invalid bound"); fi ;;
+                FILE_MAX_BYTES|FILE_TOTAL_BYTES|FILE_MAX_COUNT|FILE_MAX_DEPTH|FILE_SCAN_SECONDS|FILE_INDEPTH_DETAIL_SECONDS|LOG_MAX_BYTES|LOG_TOTAL_BYTES|LOG_MAX_COUNT|LOG_MAX_DEPTH)
                     if [[ $value =~ ^[1-9][0-9]{0,11}$ ]]; then printf -v "$key" '%s' "$value"; else profile_issues+=("$name:$line_no invalid bound"); fi ;;
                 SERVICE)
                     if [[ $value =~ ^[A-Za-z0-9_.@:-]+\.service$ ]]; then PROFILE_SERVICES+=("$value"); else profile_issues+=("$name:$line_no invalid service"); fi ;;
@@ -82,14 +84,16 @@ configure_file_mode() {
 validate_config() {
     local key value path
     for key in MEMORY_TIMEOUT_SECONDS MEMORY_HASH_TIMEOUT_SECONDS RAW_LOG_TIMEOUT_SECONDS \
-        FILE_MAX_BYTES FILE_TOTAL_BYTES FILE_MAX_COUNT FILE_MAX_DEPTH FILE_SCAN_SECONDS \
-        FILE_INDEPTH_MAX_COUNT FILE_INDEPTH_DETAIL_SECONDS \
+        FILE_MAX_BYTES FILE_TOTAL_BYTES FILE_MAX_DEPTH FILE_SCAN_SECONDS \
+        FILE_INDEPTH_DETAIL_SECONDS \
         LOG_MAX_BYTES LOG_TOTAL_BYTES LOG_MAX_COUNT LOG_MAX_DEPTH EVIDENCE_MIN_KIB; do
         value=${!key}
         [[ $value =~ ^[1-9][0-9]{0,11}$ ]] && (( value <= 1099511627776 )) || {
             printf 'Invalid positive bound: %s\n' "$key" >&2; return 1;
         }
     done
+    [[ $FILE_MAX_COUNT =~ ^[1-9][0-9]{0,6}$ || ( ${mode:-initial} == in-depth && $FILE_MAX_COUNT == 0 ) ]] || return 1
+    [[ $FILE_INDEPTH_MAX_COUNT =~ ^(0|[1-9][0-9]{0,6})$ ]] || return 1
     (( FILE_MAX_DEPTH <= 128 && LOG_MAX_DEPTH <= 128 && FILE_MAX_COUNT <= 1000000 && FILE_INDEPTH_MAX_COUNT <= 1000000 && LOG_MAX_COUNT <= 1000000 )) || return 1
     for path in "${COPY_ROOTS[@]}"; do
         valid_scope_path "$path" || return 1

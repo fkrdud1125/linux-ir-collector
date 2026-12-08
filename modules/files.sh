@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# NUL inventory keeps the original schema. A count cap is a partial result.
+# NUL inventory keeps the original schema. A positive count cap is optional.
 candidate_limit() {
     local row count=0
     while IFS= read -r -d '' row; do
-        if (( count >= FILE_MAX_COUNT )); then
+        if (( FILE_MAX_COUNT > 0 && count >= FILE_MAX_COUNT )); then
             printf 'Candidate count limit reached (%s); partial inventory.\n' "$FILE_MAX_COUNT" >&2
             return 5
         fi
@@ -26,7 +26,7 @@ file_path_allowed() {
         [[ -n $root && $root != / ]] || continue
         [[ $path != "$root" && $path != "$root/"* ]] || return 1
     done
-    file_canonical_source "$path"
+    return 0
 }
 
 file_copy_approved() {
@@ -61,12 +61,22 @@ file_capture_content() {
         if (( eligible )); then status=copy_limit; reason="$kind; approved copy exceeds byte cap"; result=5; fi
         return
     fi
+    if (( ! eligible && SECONDS >= hash_stop_at )); then
+        status=hash_limit; reason="$kind; optional source hashing time budget"
+        return
+    fi
+    if [[ ! -f $path ]] || ! file_canonical_source "$path"; then
+        status=changed; reason="$kind; source path changed before content read"
+        if (( eligible )); then result=5; fi
+        return
+    fi
     if ! exec {source_fd}< "$path"; then status=denied; reason="$kind; open failed"; result=5; return; fi
     fd_path="/proc/$source_pid/fd/$source_fd"
     opened=$(host_tool stat 'opened file identity' -L -c '%d:%i:%s:%y:%z' -- "$fd_path") || opened=''
     if [[ $opened != "$before" || ! -f $fd_path ]]; then
         exec {source_fd}<&-
-        status=changed; reason="$kind; source identity or metadata changed during open"; result=5
+        status=changed; reason="$kind; source identity or metadata changed during open"
+        if (( eligible )); then result=5; fi
         return
     else
         digest=$(usb_tool head -c "$size" -- "$fd_path" | usb_tool sha256sum) || digest=''
@@ -97,27 +107,105 @@ file_capture_content() {
     after=$(host_tool stat 'file identity after acquisition' -c '%d:%i:%s:%y:%z' -- "$path") || after=''
     if [[ $before != "$after" ]] || ! file_canonical_source "$path" || \
         { [[ -n $copy_digest && -n $digest ]] && [[ $copy_digest != "$digest" ]]; }; then
-        status=changed; reason="$kind; live source changed; copy hash identifies captured bytes only"; digest=''; result=5
+        status=changed; reason="$kind; live source changed during content read"; digest=''
+        if (( eligible )); then
+            reason="$reason; copy hash identifies captured bytes only"
+            result=5
+        fi
     fi
 }
 
+file_detail_batch() {
+    local kind=$1 path field i acquired digest copy_digest dest status reason
+    local size mode inode owner group mtime ctime atime birth type identity
+    shift
+    local -a paths=() resolved=() stat_paths=() observations=()
+    local -A approved=() metadata=()
+    for path; do
+        if [[ ! -L $path ]] && file_path_allowed "$path"; then paths+=("$path"); fi
+    done
+    if (( ${#paths[@]} )); then
+        # Preserve one resolved path per input. Fall back to independent checks
+        # when a resolver error could otherwise shift the records.
+        readarray -d '' -t resolved < <(
+            host_tool realpath 'batch file path validation' -zm -- "${paths[@]}" && printf '\0'
+        )
+        if (( ${#resolved[@]} == ${#paths[@]} + 1 )) && [[ -z ${resolved[${#paths[@]}]} ]]; then
+            for i in "${!paths[@]}"; do
+                path=${paths[i]}
+                if [[ ${resolved[i]} == "$path" ]]; then stat_paths+=("$path"); fi
+            done
+        else
+            for path in "${paths[@]}"; do
+                if file_canonical_source "$path"; then stat_paths+=("$path"); fi
+            done
+        fi
+    fi
+    printf -v acquired '%(%Y-%m-%dT%H:%M:%SZ)T' -1
+    if (( ${#stat_paths[@]} )); then
+        # GNU stat's %n is literal. NUL framing keeps names with control bytes
+        # intact and keys surviving observations even if a middle path vanished.
+        readarray -d '' -t observations < <(
+            host_tool stat 'batched file metadata; birth time may be unsupported' \
+                --printf '%n\0%F\t%s\t%U\t%G\t%a\t%i\t%Y\t%Z\t%X\t%w\t%d:%i:%s:%y:%z\0' -- "${stat_paths[@]}"
+        )
+        for path in "${stat_paths[@]}"; do approved[$path]=1; done
+        for (( i=0; i+1<${#observations[@]}; i+=2 )); do
+            path=${observations[i]}
+            [[ $path == /* && ${approved[$path]+yes} ]] || return 1
+            metadata[$path]=${observations[i+1]}
+        done
+    fi
+    for path; do
+        if (( SECONDS >= stop_at )); then
+            printf 'Metadata time budget reached after %s candidates; partial inventory.\n' "$count" >&2
+            return 5
+        fi
+        count=$((count + 1))
+        status=metadata; reason=$kind; dest=''; digest=''; copy_digest=''
+        size=''; mode=''; inode=''; owner=''; group=''; mtime=''; ctime=''; atime=''; birth=''; type=''
+        if [[ ! ${approved[$path]+yes} ]]; then
+            status=excluded; reason="$kind; symlink/noncanonical/excluded path"
+        elif [[ ! ${metadata[$path]+yes} ]]; then
+            status=unavailable; reason="$kind; disappeared or metadata denied"; result=5
+        else
+            IFS=$'\t' read -r type size owner group mode inode mtime ctime atime birth identity <<< "${metadata[$path]}"
+            if [[ $type == 'symbolic link' ]]; then
+                status=excluded; reason="$kind; source changed to a symbolic link"
+            elif [[ ( $type == 'regular file' || $type == 'regular empty file' ) && $size =~ ^[0-9]+$ ]]; then
+                file_capture_content
+            else
+                status=metadata_only; reason="$kind; nonregular content excluded"
+            fi
+        fi
+        for field in path type owner group birth reason dest; do
+            escape_line "${!field}" "$field"
+        done
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$path" "$type" "$size" "$owner" "$group" "$mode" "$inode" "$mtime" "$ctime" "$atime" "$birth" \
+            "$acquired" "$digest" "$copy_digest" "$status" "$reason" "$dest" || return 1
+    done
+}
+
 file_details() {
-    local list row path field kind count=0 total=0 hashed=0 result=0 cutoff metadata identity
-    local digest copy_digest dest status reason size mode inode owner group mtime ctime atime birth type acquired
+    local list row path field kind count=0 total=0 hashed=0 result=0 cutoff batch_bytes=0
+    local -a batch=()
     local -A seen=()
     local file_mount_table fs raw decoded TZ=UTC0
     local -a file_blocked_roots=(/proc /sys /snap "$tool_dir" "${output_display:-$output_dir}" "${EXCLUDED_PATHS[@]}")
-    local detail_seconds=${1:-${FILE_DETAIL_SECONDS:-$FILE_SCAN_SECONDS}} stop_at
+    local detail_seconds=${1:-${FILE_DETAIL_SECONDS:-$FILE_SCAN_SECONDS}} stop_at hash_stop_at
     # Leave time for a graceful partial result before the external hard timeout.
     stop_at=$((SECONDS + detail_seconds - 5))
     (( detail_seconds > 5 )) || stop_at=$((SECONDS + detail_seconds))
+    # Metadata coverage takes priority over the optional source digests.
+    hash_stop_at=$((SECONDS + detail_seconds / 3))
     # Record origins once for this evidence item, rather than reopening the HGFS
     # tools log for every stat/readlink/hash. Scope the suppression to this job.
     local tools_log=${tools_log:-} origin_tool origin_path
     for origin_tool in readlink stat head sha256sum; do
         tool_origin USB "$origin_tool" "${busybox:-unavailable}"
     done
-    for origin_tool in findmnt date stat; do
+    for origin_tool in findmnt date stat realpath; do
         origin_path=$(type -P -- "$origin_tool") || origin_path=unavailable
         tool_origin HOST "$origin_tool" "$origin_path: file details; host metadata (신뢰 바이너리 미사용)"
     done
@@ -144,38 +232,23 @@ file_details() {
                 path=${path#*$'\t'}
             done
             [[ $path == /* && ! ${seen[$path]+yes} ]] || continue
-            if (( SECONDS >= stop_at )); then
-                printf 'Metadata time budget reached after %s candidates; partial inventory.\n' "$count" >&2
-                return 5
-            fi
-            if (( count >= FILE_MAX_COUNT )); then
+            if (( FILE_MAX_COUNT > 0 && count + ${#batch[@]} >= FILE_MAX_COUNT )); then
+                file_detail_batch "$kind" "${batch[@]}" || return $?
                 printf 'Metadata count cap reached (%s); partial inventory.\n' "$FILE_MAX_COUNT" >&2
                 return 5
             fi
-            seen[$path]=1; count=$((count + 1))
-            printf -v acquired '%(%Y-%m-%dT%H:%M:%SZ)T' -1
-            status=metadata; reason=$kind; dest=''; digest=''; copy_digest=''
-            size=''; mode=''; inode=''; owner=''; group=''; mtime=''; ctime=''; atime=''; birth=''; type=''
-            if ! file_path_allowed "$path"; then
-                status=excluded; reason="$kind; symlink/noncanonical/excluded path"
-            elif ! metadata=$(host_tool stat 'full metadata; birth time may be unsupported' \
-                -c $'%F\t%s\t%U\t%G\t%a\t%i\t%Y\t%Z\t%X\t%w\t%d:%i:%s:%y:%z' -- "$path"); then
-                status=unavailable; reason="$kind; disappeared or metadata denied"; result=5
-            else
-                IFS=$'\t' read -r type size owner group mode inode mtime ctime atime birth identity <<< "$metadata"
-                if [[ -f $path && ! -L $path && $size =~ ^[0-9]+$ ]]; then
-                    file_capture_content
-                else
-                    status=metadata_only; reason="$kind; nonregular content excluded"
-                fi
+            seen[$path]=1
+            batch+=("$path")
+            batch_bytes=$((batch_bytes + ${#path} + 1))
+            if (( ${#batch[@]} >= 128 || batch_bytes >= 49152 )); then
+                file_detail_batch "$kind" "${batch[@]}" || return $?
+                batch=(); batch_bytes=0
             fi
-            for field in path type owner group birth reason dest; do
-                escape_line "${!field}" "$field"
-            done
-            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-                "$path" "$type" "$size" "$owner" "$group" "$mode" "$inode" "$mtime" "$ctime" "$atime" "$birth" \
-                "$acquired" "$digest" "$copy_digest" "$status" "$reason" "$dest" || return 1
         done < "$list"
+        if (( ${#batch[@]} )); then
+            file_detail_batch "$kind" "${batch[@]}" || return $?
+            batch=(); batch_bytes=0
+        fi
     done
     return "$result"
 }
