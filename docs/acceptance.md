@@ -76,12 +76,12 @@ sudo bash ./collect-ir.sh --profile default --mode initial --no-memdump \
   --output-dir "$ir_out" --media hgfs --case ACCEPT-DEFAULT --operator vm-tester --summary ''
 ```
 
-`default`는 기존 호환성 때문에 메모리 기본값이 켜져 있다. 일반 기본 역할 시험에서는 위와 같이 `--no-memdump`를 준다. WEB·DB·API·SIEM은 해당 옵션을 빼도 메모리 기본값이 꺼져 있어야 한다. `--memory`는 이 기본값을 덮어쓴다. `--mode memory`는 명시적인 메모리 시험이며 시간 정보와 메모리 이외의 일반 모듈은 제외한다.
+`default`는 기존 호환성 때문에 메모리 기본값이 켜져 있다. 일반 기본 역할 시험에서는 위와 같이 `--no-memdump`를 준다. 옵션을 생략하면 DB·API 및 결합 역할은 메모리 수집을 요청하고 WEB·SIEM은 생략해야 한다. `--memory`는 이 기본값을 덮어쓴다. `--mode memory`는 명시적인 메모리 시험이며 시간 정보와 메모리 이외의 일반 모듈은 제외한다.
 
 | ID | 확인 방법 | 합격 기준 | 상태 |
 | --- | --- | --- | --- |
 | ENV-01 | 위 환경 확인을 두 아키텍처에서 각각 실행 | Ubuntu24.04, 실제 Linux 아키텍처, 해당 도구 검증·실행 확인 | 미실행 |
-| RUN-01 | 역할별 Initial 실행 | 시간·시스템·네트워크·프로세스·현재 사용자 자료, 선택 역할 기록, 메모리 기본 제외 | 미실행 |
+| RUN-01 | 역할별 Initial 실행 | 시간·시스템·네트워크·프로세스·현재 사용자 자료, 선택 역할 기록, 역할별 기본 메모리 동작 | 미실행 |
 | RUN-02 | 정상 서비스가 있는 각 역할에서 In-depth 실행 | 공통 자료와 역할별 실제 로그·필수 판정·증거 대장·해시 확보 | 미실행 |
 | RUN-03 | `db,api` 단일 실행 | 하나의 RunId에 두 역할 설정과 로그가 반영되며 두 번 실행하지 않음 | 미실행 |
 | RUN-04 | `default --no-memdump`, 프로젝트 역할의 옵션 생략·명시 비교 | 메모리 기본값·명시 옵션이 문서와 일치 | 미실행 |
@@ -177,7 +177,7 @@ sudo bash ./collect-ir.sh --profile default --mode in-depth --no-memdump \
 | ERR-05 | 제한된 전용 출력 볼륨의 시작 전 부족 공간; 실행 중 부족 공간 | 실제 출력 매체 기준 거부 또는 no_space/PARTIAL/FAILED, 기존 자료 보존 | 미실행 |
 | ERR-06 | free-space 조회 실패를 재현하는 격리 환경 또는 시험 harness | unknown을 0/무제한으로 간주하지 않고 중단; 모의인지 실환경인지 구분 | 미실행 |
 | ERR-07 | 시험 키트의 필수 BusyBox 삭제/내용 변경/실행 권한 제거 | manifest 불일치·실행 불가에서 사전 중단 | 미실행 |
-| ERR-08 | 시험 키트의 AVML 누락 후 프로젝트 역할 `--no-memdump` 실행 | 다른 모듈 정상 실행, AVML/RAM 용량에 의존하지 않음 | 미실행 |
+| ERR-08 | 시험 키트의 AVML 누락 후 `--no-memdump` 실행 | 다른 모듈 정상 실행, AVML/RAM 용량에 의존하지 않음 | 미실행 |
 | ERR-09 | 같은 키트에서 `--memory` 요청 | RAM 미확보 사유·PARTIAL, 안전한 공통 수집 계속 | 미실행 |
 | ERR-10 | 필요한 호스트 명령 누락 또는 실제 권한 거부 환경 | missing/denied/failed 구분·stderr 기록, 다른 항목 계속 | 미실행 |
 | ERR-11 | 준비 호스트의 별도 프로파일 파일에 잘못된 데이터·알 수 없는 키·누락 서비스 등록 | 설정 문제를 기록하고 공통 수집 계속; 설정 문자열을 Bash 코드로 실행하지 않음 | 미실행 |

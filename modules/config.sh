@@ -55,7 +55,7 @@ load_profiles() {
                     esac ;;
                 MEMORY_DEFAULT)
                     if [[ $value == 0 || $value == 1 ]]; then
-                        # A selected project role disables implicit memory even with default,web.
+                        # Explicit roles and site settings override the generic default.
                         [[ $name == default ]] || memory=$value
                     else profile_issues+=("$name:$line_no invalid memory default"); fi ;;
                 *) profile_issues+=("$name:$line_no unsupported key: $key") ;;

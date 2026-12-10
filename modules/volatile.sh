@@ -22,6 +22,27 @@ inspect_memory_security() {
     done
 }
 
+validate_lime_image() {
+    local path=$1 size offset=0 header magic start end padding remaining range_span
+    local address_pattern='^([0-9a-f]{1,15}|[0-7][0-9a-f]{15})$'
+    size=$("$busybox" stat -c %s -- "$path") || return 1
+    [[ $size =~ ^[0-9]+$ ]] && (( size > 32 )) || return 1
+
+    # LiME v1 uses 32-byte little-endian headers with inclusive addresses.
+    # Both bundled architectures are little-endian. Read only headers here.
+    while (( offset < size )); do
+        remaining=$(( size - offset - 32 ))
+        (( remaining > 0 )) || return 1
+        header=$("$busybox" od -An -v -tx8 -j "$offset" -N 32 "$path") || return 1
+        read -r magic start end padding <<< "${header//$'\n'/ }"
+        [[ $magic =~ ^0*14c694d45$ && $padding =~ ^0+$ &&
+           $start =~ $address_pattern && $end =~ $address_pattern ]] || return 1
+        range_span=$(( 0x$end - 0x$start ))
+        (( range_span >= 0 && range_span < remaining )) || return 1
+        offset=$(( offset + 32 + range_span + 1 ))
+    done
+}
+
 collect_memory() {
     local output rc digest lockdown_state secure_boot_state evidence_item=02_memory
     if [[ $avml_status != available ]]; then
@@ -29,23 +50,31 @@ collect_memory() {
         failures=$(( failures + 1 ))
         return
     fi
-    mkdir -- "$work_dir/02_memory" || die 'Cannot create memory log directory.'
+    if ! mkdir -- "$work_dir/02_memory"; then
+        record 02_memory failed 1 'Cannot create memory log directory; other evidence continues.'
+        failures=$(( failures + 1 ))
+        return
+    fi
     inspect_memory_security
-    printf 'secure_boot=%s\nkernel_lockdown=%s\n' "$secure_boot_state" "$lockdown_state" > "$work_dir/02_memory/security.txt" ||
-        die 'Cannot write memory security diagnostics.'
+    if ! printf 'secure_boot=%s\nkernel_lockdown=%s\n' "$secure_boot_state" "$lockdown_state" > "$work_dir/02_memory/security.txt"; then
+        record 02_memory failed 1 'Cannot write memory security diagnostics; other evidence continues.'
+        failures=$(( failures + 1 ))
+        return
+    fi
     if [[ $lockdown_state == *'[integrity]'* || $lockdown_state == *'[confidentiality]'* ]]; then
         record 02_memory blocked 1 "Kernel lockdown blocks AVML. secure_boot=$secure_boot_state, lockdown=$lockdown_state"
         failures=$(( failures + 1 ))
         return
     fi
     output="$run_dir/$base.lime"
-    tool_origin USB avml "$avml"
-    tool_origin USB sha256sum "$busybox: memory hash"
+    tool_origin BUNDLED avml "$avml"
+    tool_origin BUNDLED sha256sum "$busybox: memory hash"
     run_limited 5 1024 "$avml" --version > "$work_dir/02_memory/avml_version.txt" 2>&1
     record 02_memory started 0 "AVML acquisition to designated output. dump_timeout=${MEMORY_TIMEOUT_SECONDS}s hash_timeout=${MEMORY_HASH_TIMEOUT_SECONDS}s."
-    run_limited "$MEMORY_TIMEOUT_SECONDS" "$memory_limit" "$avml" acquire "$output.partial"         </dev/null > "$work_dir/02_memory/avml.stdout" 2> "$work_dir/02_memory/avml.stderr"
+    run_limited "$MEMORY_TIMEOUT_SECONDS" "$memory_limit" "$avml" acquire "$output.partial" \
+        </dev/null > "$work_dir/02_memory/avml.stdout" 2> "$work_dir/02_memory/avml.stderr"
     rc=$?
-    if (( rc == 0 )) && [[ -s $output.partial ]] &&
+    if (( rc == 0 )) && validate_lime_image "$output.partial" &&
         run_limited "$MEMORY_HASH_TIMEOUT_SECONDS" 1024 "$busybox" sha256sum < "$output.partial" > "$output.digest.partial" &&
         read -r digest _ < "$output.digest.partial" && [[ $digest =~ ^[0-9a-f]{64}$ ]] &&
         printf '%s  %s\n' "$digest" "${output##*/}" > "$output.sha256.partial" &&
@@ -56,7 +85,7 @@ collect_memory() {
     else
         (( rc != 0 )) || rc=1
         [[ ! -e $output ]] || mv -- "$output" "$output.partial"
-        record 02_memory failed "$rc" "Acquisition or dump hashing failed. secure_boot=$secure_boot_state, lockdown=$lockdown_state. See AVML logs. Incomplete images use .partial."
+        record 02_memory failed "$rc" "Acquisition, LiME validation or dump hashing failed. secure_boot=$secure_boot_state, lockdown=$lockdown_state. See AVML logs. Incomplete images use .partial."
         failures=$(( failures + 1 ))
     fi
 }

@@ -6,6 +6,18 @@ Ubuntu 24.04의 시스템 시간·네트워크·프로세스 등 휘발성 정�
 
 ## 실행
 
+SkyLogis VMware에서 로그인 계정으로 다음을 실행하면 라이브 물리 메모리를 한 번 요청한다.
+
+```bash
+bash /mnt/hgfs/IR-Tools/linux-ir-collector/run.sh
+```
+
+SKY-DB01은 In-depth에 메모리를 포함한다. SKY-API01과 SKY-FS01의 기본 실행은 메모리 전용 수집을 먼저 실행한 뒤 각각 원본 로그와 Samba 파일·로그를 별도로 보존한다. API·DB의 `test`는 Initial에서 한 번 수집하고 In-depth를 이어서 실행한다. API·DB의 명시적 `initial` 또는 `in-depth` 실행에도 메모리를 포함한다. FS의 `test`는 기본 실행과 같은 수집 범위를 사용한다.
+
+출력은 `/mnt/hgfs/IR-Linux-Evidence`에 저장한다. AVML 획득, LiME 구조 검사, SHA-256 계산이 끝나면 비압축 LiME 이미지와 `.sha256`이 아카이브 옆에 생긴다. 커널 제한, 공간 부족 또는 획득·해시 실패는 수집 결과에 기록하며 원본 수집을 계속한다. 별도 번들을 생성하는 실행에서는 각 번들의 상태와 함께 전체 `run_result`를 확인한다. 이미지 저장에 게스트 RAM 용량에 가까운 여유 공간이 필요하고 원본 증거를 위한 공간도 별도로 필요하다.
+
+### 수집기 직접 실행
+
 수집 도구 공유와 증거 공유는 별도로 준비한다. 출력 디렉터리는 미리 존재해야 하며 실제 마운트를 확인한 정규 절대 경로를 사용한다. 다음은 예시 경로다.
 
 ```bash
@@ -25,7 +37,7 @@ sudo bash ./collect-ir.sh --profile web --mode in-depth --days 7 \
   --case SKY-IR-001 --operator analyst01
 ```
 
-DB는 `--profile db`, API는 `--profile api`, 실제 같은 서버라면 `--profile db,api`, 중앙 Wazuh 서버 자체는 `--profile siem`을 사용한다. 문서상 DB·API는 별도 서버이다. 프로젝트 역할은 메모리 기본 제외다. 범용 `--profile default`는 기존 메모리 기본 수집을 유지하므로 제외하려면 `--no-memdump`를 명시한다. `--memory`로 추가하거나 `--mode memory`로 시간 정보와 메모리만 별도 획득할 수 있다.
+DB는 `--profile db`, API는 `--profile api`, 실제 같은 서버라면 `--profile db,api`, 중앙 Wazuh 서버 자체는 `--profile siem`을 사용한다. 문서상 DB·API는 별도 서버이다. `db`, `api`, `db,api`, `default`는 메모리를 기본 수집한다. `web`과 `siem`은 기본 제외다. 기본 수집을 끄려면 `--no-memdump`를 명시한다. `--memory`로 추가하거나 `--mode memory`로 시간 정보와 메모리만 별도 획득할 수 있다.
 
 `--media usb`는 USB 전송 유형을 확인한다. EC2의 **사전에 지정한 별도 증거 EBS**는 `--media ebs --volume-id <파일시스템_UUID>`로 식별하며, 운영자가 AWS 볼륨 ID/serial 매핑도 별도 확인해야 한다. `--media local`은 명시적 개발 시험용이다. 출력 누락 시 자동 로컬 저장은 하지 않는다.
 

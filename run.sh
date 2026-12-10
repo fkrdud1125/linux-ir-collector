@@ -8,9 +8,10 @@ unset CDPATH BASH_ENV ENV GZIP TAR_OPTIONS POSIXLY_CORRECT
 usage() {
     cat <<'HELP'
 bash /mnt/hgfs/IR-Tools/linux-ir-collector/run.sh [test|initial|in-depth]
-  기본 실행: DB In-depth, API 원본 로그, FS Samba 파일·로그
+  기본 실행: DB In-depth, API 원본 로그, FS Samba 파일·로그와 라이브 메모리
   test: DB·API Initial과 In-depth, FS 파일·로그 보존 시험
   initial / in-depth: DB·API의 수집기 모드를 직접 선택
+  모든 실행은 라이브 메모리를 한 번 요청합니다.
 HELP
 }
 
@@ -34,17 +35,23 @@ verify_archive() (
 )
 
 run_collector() {
-    local mode=$1 run_id="$case_id-D" rc
+    local mode=$1 memory_option=$2 profile=$role run_id rc
     local -a results
-    [[ $mode != initial ]] || run_id="$case_id-I"
+    case $mode in
+        initial) run_id="$case_id-I" ;;
+        in-depth) run_id="$case_id-D" ;;
+        memory) run_id="$case_id-M" ;;
+    esac
+    # FS uses only the common time and memory probes in memory mode.
+    [[ $role != fs ]] || profile=default
 
     results=("$out/${run_id}_${source_host}_"*"_${mode}_"*)
     if (( ${#results[@]} != 0 )); then
         printf '이 VM에서 이미 사용한 실행 ID입니다: %s. 재수집 ID를 사용하세요.\n' "$run_id" >&2
         return 1
     fi
-    sudo /bin/bash "$kit/collect-ir.sh" --profile "$role" --mode "$mode" --no-memdump --days 7 \
-        --output-dir "$out" --media hgfs --case "$run_id" --operator "$operator" --summary "SkyLogis $action"
+    sudo /bin/bash "$kit/collect-ir.sh" --profile "$profile" --mode "$mode" "$memory_option" --days 7 \
+        --output-dir "$out" --media hgfs --case "$run_id" --operator "$operator" --summary "SkyLogis $asset $action"
     rc=$?
     printf 'collector_exit=%s\nrun_id=%s\nsource_host=%s\n' "$rc" "$run_id" "$source_host"
 
@@ -65,6 +72,55 @@ run_collector() {
     printf 'archive_verify=PASS\n'
     return "$rc"
 }
+
+run_originals() {
+    source "$kit/modules/skylogis-originals.sh" || return 1
+    preserve_originals "$role" "$case_id" "$operator" "$out"
+}
+
+report_combined_result() {
+    local status=0 code state
+    for code in "$@"; do
+        case $code in
+            0) ;;
+            2) status=2 ;;
+            *) status=$code; break ;;
+        esac
+    done
+    case $status in
+        0) state=COMPLETE ;;
+        2) state=PARTIAL ;;
+        *) state=FAILED ;;
+    esac
+    printf 'run_result=%s\n' "$state"
+    return "$status"
+}
+
+run_action() {
+    local memory_code=0 originals_code=0 initial_code=0 in_depth_code=0
+    case "$role:$action" in
+        fs:*|api:incident)
+            run_collector memory --memory || memory_code=$?
+            run_originals || originals_code=$?
+            printf 'memory_exit=%s\noriginals_exit=%s\n' "$memory_code" "$originals_code"
+            report_combined_result "$memory_code" "$originals_code"
+            ;;
+        db:test|api:test)
+            run_collector initial --memory || initial_code=$?
+            if [[ $role == api ]]; then
+                run_originals || originals_code=$?
+            fi
+            if (( initial_code == 0 || initial_code == 2 )); then
+                run_collector in-depth --no-memdump || in_depth_code=$?
+            fi
+            report_combined_result "$initial_code" "$originals_code" "$in_depth_code"
+            ;;
+        *:initial) run_collector initial --memory ;;
+        *) run_collector in-depth --memory ;;
+    esac
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 
 action=${1:-incident}
 if [[ $action == -h || $action == --help ]]; then
@@ -113,31 +169,4 @@ else
 fi
 printf 'case_id=%s\n' "$case_id"
 shopt -s nullglob
-
-run_trial() {
-    local initial_code=0 in_depth_code=0
-    run_collector initial || initial_code=$?
-    (( initial_code == 0 || initial_code == 2 )) || return "$initial_code"
-    run_collector in-depth || in_depth_code=$?
-    (( in_depth_code == 0 )) || return "$in_depth_code"
-    return "$initial_code"
-}
-
-case "$role:$action" in
-    fs:*|api:incident|api:test)
-        source "$kit/modules/skylogis-originals.sh" || exit 1
-        originals_code=0
-        preserve_originals "$role" "$case_id" "$operator" "$out" || originals_code=$?
-        if [[ $role == api && $action == test ]]; then
-            trial_code=0
-            run_trial || trial_code=$?
-            (( trial_code == 0 || trial_code == 2 )) || exit "$trial_code"
-            (( originals_code == 0 )) || exit "$originals_code"
-            exit "$trial_code"
-        fi
-        exit "$originals_code"
-        ;;
-    db:test) run_trial ;;
-    *:initial) run_collector initial ;;
-    *) run_collector in-depth ;;
-esac
+run_action

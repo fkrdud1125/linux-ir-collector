@@ -23,11 +23,11 @@ sudo bash ./collect-ir.sh --help
 |---|---|---|---|
 | default | 켬 | 별도 지정 없음 | 공통 auth/syslog/kern/audit/패키지 로그, 저널 |
 | web | 끔 | Nginx 접근 JSON·오류, Spring app, audit | Apache 등 실제 사용 시 |
-| db | 끔 | MySQL general/error, auth/audit | slow query/플러그인 감사(실제 활성화·경로 확인) |
-| api | 끔 | API 요청 로그, auth/audit | 서비스 저널 등 확인된 추가 범위 |
+| db | 켬 | MySQL general/error, auth/audit | slow query/플러그인 감사(실제 활성화·경로 확인) |
+| api | 켬 | API 요청 로그, auth/audit | 서비스 저널 등 확인된 추가 범위 |
 | siem | 끔 | Wazuh alerts/archives JSON | 운영 로그·일별 회전본(지정 루트 전체에서 확보) |
 
-Initial은 원본 로그·계정·지속성·파일·무결성을 의도적으로 제외하므로 위 필수 로그 판정은 In-depth에 적용된다. 범용 Initial의 기존 메모리 기본값에 유의한다. `--memory`/`--no-memdump`가 역할 기본값보다 우선한다. 메모리 요청에 실패하면 PARTIAL로 남기고 다른 항목을 계속한다. `--mode memory --no-memdump`는 충돌 오류다.
+Initial은 원본 로그·계정·지속성·파일·무결성을 의도적으로 제외하므로 위 필수 로그 판정은 In-depth에 적용된다. SkyLogis VMware에서는 `run.sh`가 실행당 한 번 라이브 메모리를 요청한다. API·FS 기본 실행은 메모리 전용 번들과 원본 번들을 각각 생성하며 전체 상태를 `run_result`로 표시한다. `--memory`/`--no-memdump`가 역할 기본값보다 우선한다. 메모리 요청에 실패하면 PARTIAL로 남기고 다른 항목을 계속한다. `--mode memory --no-memdump`는 충돌 오류다.
 
 `WEB_LOG_DIRS`/`WEB_LOG_NAME_PATTERNS`는 기존 웹 패턴 추출용이며, `SERVICE_LOG_ROOTS`/`REQUIRED_LOGS`/`OPTIONAL_LOGS`는 원본 확보 범위다. 원본은 `--days`로 자르지 않고 순환/압축본도 포함한다. 저널 원본은 `/var/log/journal`, `/run/log/journal`에서 존재하는 것을 확보하고, `journal_recent.txt` 등은 파생 조회다. 기록되지 않은 로그는 사고 후 수집기로 복원되지 않는다. general log/audit/앱 로그 정책은 사고 전에 별도 준비해야 한다.
 
@@ -70,11 +70,11 @@ LOG_TOTAL_BYTES=8589934592
 ## 4. 실행 예시
 
 ```bash
-sudo bash ./collect-ir.sh --profile db --mode in-depth --no-memdump --days 7 \
+sudo bash ./collect-ir.sh --profile db --mode in-depth --days 7 \
   --output-dir /mnt/hgfs/IR-Evidence --media hgfs --case SKY-IR-002 --operator analyst01
-sudo bash ./collect-ir.sh --profile api --mode in-depth --no-memdump --days 7 \
+sudo bash ./collect-ir.sh --profile api --mode in-depth --days 7 \
   --output-dir /mnt/hgfs/IR-Evidence --media hgfs --case SKY-IR-003 --operator analyst01
-sudo bash ./collect-ir.sh --profile db,api --mode in-depth --no-memdump \
+sudo bash ./collect-ir.sh --profile db,api --mode in-depth \
   --output-dir /mnt/ir-evidence --media usb --case SKY-IR-004 --operator analyst01
 sudo bash ./collect-ir.sh --profile web --mode in-depth --no-memdump \
   --output-dir /mnt/ir-evidence --media ebs --volume-id REPLACE_WITH_VERIFIED_FILESYSTEM_UUID \

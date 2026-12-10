@@ -15,7 +15,7 @@ source "$tool_dir/modules/media.sh"
 source "$tool_dir/modules/logs.sh"
 source "$tool_dir/modules/files.sh"
 
-COLLECTOR_VERSION=5.2.5
+COLLECTOR_VERSION=5.2.6
 export COLLECTOR_PROFILE=local
 
 usage() {
@@ -27,7 +27,7 @@ sudo bash ./collect-ir.sh --output-dir /approved/evidence --media hgfs|usb|ebs|l
 sudo bash ./collect-ir.sh --create-baseline --output-dir /approved/evidence --media ...
 
 Explicit output directory and media required; local is a development-only opt-in.
-Project roles default to no memory; default role retains implicit memory compatibility.
+Memory defaults: on for default, db and api; off for web and siem.
 Only omitted case/operator/summary are prompted. Empty values mean unknown.
 Exit: 0 COMPLETE; 2 PARTIAL; 1 FAILED; signals 128+signal (data retained).
 HELP

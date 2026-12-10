@@ -59,11 +59,21 @@ assert_contains /var/log/skylogis/app.log "${REQUIRED_LOGS[@]}"
 assert_contains /opt/skylogis "${FILE_SCAN_ROOTS[@]}"
 assert_eq 0 "${#COPY_ROOTS[@]}" 'role does not silently approve content copies'
 
+for profiles in db api siem; do
+    reset_config
+    expect_status 0 load_profiles
+    if [[ $profiles == siem ]]; then
+        assert_eq 0 "$memory" "$profiles memory default"
+    else
+        assert_eq 1 "$memory" "$profiles memory default"
+    fi
+done
+
 reset_config
 profiles=db,api
 expect_status 0 load_profiles
 assert_eq 'db api' "${selected_profiles[*]}" 'combined roles recorded'
-assert_eq 0 "$memory" 'combined roles memory default'
+assert_eq 1 "$memory" 'combined roles memory default'
 assert_contains /var/log/mysql/general.log "${REQUIRED_LOGS[@]}"
 assert_contains /home/skyapi/skylogis-api/logs/api.log "${REQUIRED_LOGS[@]}"
 assert_contains /home/skyapi/skylogis-api/logs "${SERVICE_LOG_ROOTS[@]}"
