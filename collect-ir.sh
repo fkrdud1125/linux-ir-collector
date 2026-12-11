@@ -15,7 +15,7 @@ source "$tool_dir/modules/media.sh"
 source "$tool_dir/modules/logs.sh"
 source "$tool_dir/modules/files.sh"
 
-COLLECTOR_VERSION=5.2.6
+COLLECTOR_VERSION=5.2.7
 export COLLECTOR_PROFILE=local
 
 usage() {
@@ -34,7 +34,7 @@ HELP
 }
 
 preflight() {
-    local mem_kib available required
+    local mem_kib available required memory_min_kib=0
     local os_id='' os_version='' key value
     [[ $EUID == 0 ]] || die 'Run with root privileges.'
     [[ $(uname -s) == Linux ]] || die 'Linux collection only; macOS is for static/fixture tests.'
@@ -53,7 +53,6 @@ preflight() {
     prepare_output
     # Missing optional/requested RAM acquisition must never block common evidence.
     avml_status=disabled
-    memory_limit=0
     if (( memory && ! create_baseline )); then
         avml_status=available
         if ! verify_binary avml; then
@@ -61,7 +60,8 @@ preflight() {
         elif ! mem_kib=$("$busybox" awk '$1=="MemTotal:" && $2~/^[0-9]+$/ {print $2; ok=1} END {exit !ok}' /proc/meminfo); then
             avml_status=unavailable
         else
-            memory_limit=$(( mem_kib + mem_kib / 20 + 1024 ))
+            # MemTotal excludes reserved physical pages; it is not an AVML file cap.
+            memory_min_kib=$mem_kib
         fi
     fi
     if (( trace_references )); then
@@ -77,7 +77,7 @@ preflight() {
     available=$(free_kib "$output_dir") || die 'Cannot determine output free space.'
     required=$EVIDENCE_MIN_KIB
     (( available >= required )) || die "Insufficient output space: $available KiB; need $required KiB."
-    if [[ $avml_status == available ]] && (( available < required + memory_limit )); then avml_status=no_space; fi
+    if [[ $avml_status == available ]] && (( available < required + memory_min_kib )); then avml_status=no_space; fi
     nice -n 19 ionice -c2 -n7 true || die 'Cannot apply nice/ionice.'
 }
 
@@ -89,7 +89,7 @@ collect() {
     local selected_profiles=() profile_files=() profile_issues=()
     local run_id='' run_dir_display=''
     local case_id='' operator='' summary='' case_given=0 operator_given=0 summary_given=0
-    local fs_type arch busybox avml avml_status memory_limit
+    local fs_type arch busybox avml avml_status
     local state=COMPLETE failures=0 since base
     local work_dir results_log tools_log='' active_pid='' active_guard_pid='' archive_digest='' memory_digest=''
     local persistent_log_roots=() runtime_log_roots=()

@@ -12,9 +12,13 @@ SkyLogis VMware에서 로그인 계정으로 다음을 실행하면 라이브 �
 bash /mnt/hgfs/IR-Tools/linux-ir-collector/run.sh
 ```
 
-SKY-DB01은 In-depth에 메모리를 포함한다. SKY-API01과 SKY-FS01의 기본 실행은 메모리 전용 수집을 먼저 실행한 뒤 각각 원본 로그와 Samba 파일·로그를 별도로 보존한다. API·DB의 `test`는 Initial에서 한 번 수집하고 In-depth를 이어서 실행한다. API·DB의 명시적 `initial` 또는 `in-depth` 실행에도 메모리를 포함한다. FS의 `test`는 기본 실행과 같은 수집 범위를 사용한다.
+SKY-DB01은 In-depth에 메모리를 포함한다. SKY-API01과 SKY-FS01의 기본 실행은 메모리와 Initial 휘발성 정보(시스템·네트워크·프로세스·현재 세션)를 먼저 수집한 뒤 각각 원본 로그와 Samba 파일·로그를 별도로 보존한다. API·DB의 `test`는 Initial에서 한 번 수집하고 In-depth를 이어서 실행한다. API·DB의 명시적 `initial` 또는 `in-depth` 실행에도 메모리를 포함한다. FS의 `test`는 기본 실행과 같은 수집 범위를 사용한다.
 
-출력은 `/mnt/hgfs/IR-Linux-Evidence`에 저장한다. AVML 획득, LiME 구조 검사, SHA-256 계산이 끝나면 비압축 LiME 이미지와 `.sha256`이 아카이브 옆에 생긴다. 커널 제한, 공간 부족 또는 획득·해시 실패는 수집 결과에 기록하며 원본 수집을 계속한다. 별도 번들을 생성하는 실행에서는 각 번들의 상태와 함께 전체 `run_result`를 확인한다. 이미지 저장에 게스트 RAM 용량에 가까운 여유 공간이 필요하고 원본 증거를 위한 공간도 별도로 필요하다.
+출력은 `/mnt/hgfs/IR-Linux-Evidence`에 저장한다. AVML 획득, LiME 구조 검사, SHA-256 계산이 끝나면 비압축 LiME 이미지와 `.sha256`이 아카이브 옆에 생긴다. 커널 제한, 공간 부족 또는 획득·해시 실패는 수집 결과에 기록하며 원본 수집을 계속한다. 별도 번들을 생성하는 실행에서는 각 번들의 상태와 함께 전체 `run_result`를 확인한다. LiME 파일은 RAM 총량보다 클 수 있다. RAM 총량은 시작 전 공간 하한 확인에만 사용하며, 실제 출력 여유 공간에서 512 MiB 예비 공간을 제외한 한도와 획득 중 공간 감시를 적용한다. 원본 증거를 위한 공간도 별도로 필요하다.
+
+완료 화면의 `archive_verify=PASS`는 압축본 검증이다. 메모리를 요청한 실행에서는 `memory_verify=PASS`도 확인한다. `NOT_ACQUIRED`는 메모리 미확보, `FAILED`는 파일·해시 검증 실패이며 정상 완료로 취급하지 않는다. API·FS에서는 `initial` 번들과 `originals` 번들, 전체 `run_result`를 함께 확인한다.
+
+2026-12-11 제공된 구버전 결과에서 DB·FS 메모리 절단과 API 메모리 해시 오류가 확인됐다. 기존 결과를 보존하고 수정본을 배포한 뒤 위 명령을 다시 실행해 **새 사건 ID**(예: `0001-2`)를 입력한다. 새 획득은 현재 상태이며 이전 시점의 휘발성 정보를 복원하지 않는다. 수정본의 실제 Ubuntu/HGFS/AVML 재시험은 아직 수행하지 않았다.
 
 ### 수집기 직접 실행
 
@@ -23,17 +27,17 @@ SKY-DB01은 In-depth에 메모리를 포함한다. SKY-API01과 SKY-FS01의 기�
 ```bash
 # VMware: Initial, 메모리 제외
 sudo bash ./collect-ir.sh --profile web --mode initial --no-memdump \
-  --output-dir /mnt/hgfs/IR-Evidence --media hgfs \
+  --output-dir /mnt/hgfs/IR-Linux-Evidence --media hgfs \
   --case SKY-IR-001 --operator analyst01
 
 # WEB: 원본 로그 + 메타데이터. 파일 내용 사본은 기본 제외
 sudo bash ./collect-ir.sh --profile web --mode in-depth --days 7 \
-  --output-dir /mnt/hgfs/IR-Evidence --media hgfs \
+  --output-dir /mnt/hgfs/IR-Linux-Evidence --media hgfs \
   --case SKY-IR-001 --operator analyst01
 
 # 운영자가 이 정상 배포 경로의 내용 수집까지 승인한 경우에만 추가
 sudo bash ./collect-ir.sh --profile web --mode in-depth --days 7 \
-  --copy-root /var/www/skylogis --output-dir /mnt/hgfs/IR-Evidence --media hgfs \
+  --copy-root /var/www/skylogis --output-dir /mnt/hgfs/IR-Linux-Evidence --media hgfs \
   --case SKY-IR-001 --operator analyst01
 ```
 

@@ -10,9 +10,9 @@ EBS는 로컬 블록 장치라는 이유로 승인하지 않는다. 운영자가
 
 ```bash
 findmnt -T /mnt/hgfs/IR-Tools
-findmnt -T /mnt/hgfs/IR-Evidence
+findmnt -T /mnt/hgfs/IR-Linux-Evidence
 lsblk -o NAME,SERIAL,UUID,FSTYPE,MOUNTPOINTS
-sudo bash ./collect-ir.sh --help
+sudo bash /mnt/hgfs/IR-Tools/linux-ir-collector/collect-ir.sh --help
 ```
 
 ## 2. 역할과 설정
@@ -27,7 +27,7 @@ sudo bash ./collect-ir.sh --help
 | api | 켬 | API 요청 로그, auth/audit | 서비스 저널 등 확인된 추가 범위 |
 | siem | 끔 | Wazuh alerts/archives JSON | 운영 로그·일별 회전본(지정 루트 전체에서 확보) |
 
-Initial은 원본 로그·계정·지속성·파일·무결성을 의도적으로 제외하므로 위 필수 로그 판정은 In-depth에 적용된다. SkyLogis VMware에서는 `run.sh`가 실행당 한 번 라이브 메모리를 요청한다. API·FS 기본 실행은 메모리 전용 번들과 원본 번들을 각각 생성하며 전체 상태를 `run_result`로 표시한다. `--memory`/`--no-memdump`가 역할 기본값보다 우선한다. 메모리 요청에 실패하면 PARTIAL로 남기고 다른 항목을 계속한다. `--mode memory --no-memdump`는 충돌 오류다.
+Initial은 원본 로그·계정·지속성·파일·무결성을 의도적으로 제외하므로 위 필수 로그 판정은 In-depth에 적용된다. SkyLogis VMware에서는 `run.sh`가 실행당 한 번 라이브 메모리를 요청한다. API·FS 기본 실행은 메모리 포함 Initial 번들(시스템·네트워크·프로세스·현재 세션)과 원본 번들을 각각 생성하며 전체 상태를 `run_result`로 표시한다. `--memory`/`--no-memdump`가 역할 기본값보다 우선한다. 메모리 요청에 실패하면 PARTIAL로 남기고 다른 항목을 계속한다. `--mode memory --no-memdump`는 충돌 오류다.
 
 `WEB_LOG_DIRS`/`WEB_LOG_NAME_PATTERNS`는 기존 웹 패턴 추출용이며, `SERVICE_LOG_ROOTS`/`REQUIRED_LOGS`/`OPTIONAL_LOGS`는 원본 확보 범위다. 원본은 `--days`로 자르지 않고 순환/압축본도 포함한다. 저널 원본은 `/var/log/journal`, `/run/log/journal`에서 존재하는 것을 확보하고, `journal_recent.txt` 등은 파생 조회다. 기록되지 않은 로그는 사고 후 수집기로 복원되지 않는다. general log/audit/앱 로그 정책은 사고 전에 별도 준비해야 한다.
 
@@ -57,7 +57,9 @@ LOG_TOTAL_BYTES=8589934592
 | 파일 탐색 깊이/각 작업 시간 | 12 / 90초 |
 | 원본 로그 파일당/전체/개수/깊이 | 1 GiB / 4 GiB / 20,000 / 16 |
 | 원본 로그 작업 | 1,800초 |
-| 사전 출력 여유 공간 하한 | 512 MiB(메모리는 별도 가용성 판단) |
+| 사전 출력 여유 공간 하한 | 512 MiB(메모리는 RAM 총량을 추가 하한으로 확인) |
+
+메모리 파일의 크기를 RAM 총량 또는 RAM+5%로 제한하지 않는다. LiME의 물리 주소 범위와 헤더 때문에 그보다 클 수 있다. AVML 파일 한도는 실제 출력 여유 공간에서 `EVIDENCE_MIN_KIB`(기본 512 MiB)를 뺀 값이고 획득 중에도 여유 공간을 감시한다. 부족하면 중단·부분 기록을 남기며, 사전 하한 통과만으로 전체 메모리 확보를 보장하지 않는다.
 
 한도를 넘으면 원본 로그나 승인된 사본을 전부 확보했다고 표시하지 않는다. 메타데이터에는 파일 유형, 크기, 소유자, 그룹, 권한, inode, mtime·ctime·atime·birth(지원 시), UTC, 해시와 사유가 남는다. **ctime은 생성 시각이 아니다.** In-depth의 `FILE_INDEPTH_MAX_COUNT=0`은 개수 상한 없이 설정된 조사 범위를 처리하며, 시간·출력 용량·탐색 깊이 제한은 유지한다. 현장에 맞춰 양의 개수 상한을 설정할 수 있다.
 
@@ -69,18 +71,34 @@ LOG_TOTAL_BYTES=8589934592
 
 ## 4. 실행 예시
 
+SKY-DB01·SKY-API01·SKY-FS01은 로그인 계정으로 같은 명령을 입력한다. sudo는 런처가 요청한다. DB는 In-depth+메모리, API·FS는 Initial+메모리 후 별도 원본 보존이며 FS의 Initial은 공통 `default` 프로파일을 사용한다.
+
+```bash
+bash /mnt/hgfs/IR-Tools/linux-ir-collector/run.sh
+```
+
+최종 시험은 아래처럼 명령 끝에 공백과 `test`를 붙인다. DB·API는 Initial에서 한 번 메모리를 요청하고 In-depth를 이어서 실행한다. FS는 기본 실행과 같다.
+
+```bash
+bash /mnt/hgfs/IR-Tools/linux-ir-collector/run.sh test
+```
+
+사건 ID만 프롬프트에 입력한다. 재수집은 `0001-2`처럼 이전과 구분되는 새 ID를 사용한다. 기존 실패/부분 결과와 `.partial`은 보존하고 획득 시각 차이를 증거대장에 기록한다. 재수집 때문에 재부팅하거나 서비스를 정지하지 않는다. 이후 수집으로 과거 휘발성 상태를 복원할 수는 없다.
+
+아래는 준비 호스트에서 범위를 검토한 뒤 사용하는 직접 실행 예시다. `collect-ir.sh`가 있는 디렉터리에서 실행한다.
+
 ```bash
 sudo bash ./collect-ir.sh --profile db --mode in-depth --days 7 \
-  --output-dir /mnt/hgfs/IR-Evidence --media hgfs --case SKY-IR-002 --operator analyst01
+  --output-dir /mnt/hgfs/IR-Linux-Evidence --media hgfs --case SKY-IR-002 --operator analyst01
 sudo bash ./collect-ir.sh --profile api --mode in-depth --days 7 \
-  --output-dir /mnt/hgfs/IR-Evidence --media hgfs --case SKY-IR-003 --operator analyst01
+  --output-dir /mnt/hgfs/IR-Linux-Evidence --media hgfs --case SKY-IR-003 --operator analyst01
 sudo bash ./collect-ir.sh --profile db,api --mode in-depth \
   --output-dir /mnt/ir-evidence --media usb --case SKY-IR-004 --operator analyst01
 sudo bash ./collect-ir.sh --profile web --mode in-depth --no-memdump \
   --output-dir /mnt/ir-evidence --media ebs --volume-id REPLACE_WITH_VERIFIED_FILESYSTEM_UUID \
   --case SKY-IR-005 --operator analyst01
 sudo bash ./collect-ir.sh --profile siem --mode in-depth --no-memdump \
-  --output-dir /mnt/hgfs/IR-Evidence --media hgfs --case SKY-IR-006 --operator analyst01
+  --output-dir /mnt/hgfs/IR-Linux-Evidence --media hgfs --case SKY-IR-006 --operator analyst01
 sudo bash ./collect-ir.sh --mode memory --output-dir /mnt/ir-evidence --media usb \
   --case SKY-IR-007 --operator analyst01
 ```
@@ -117,25 +135,55 @@ NUL 파일은 경로의 탭/줄바꿈을 보존한다. TSV는 백슬래시, 탭,
 
 명령별 시작·종료 상태와 명령/출처/오류는 results/tools/.stderr에 남는다. 증거 대장은 CaseId/RunId/EvidenceId/Operator/HostName/HostRole/Profile/SourcePath/StoragePath/AcquisitionMethod/UTC/Size/SHA256/Status/ErrorReason의 15필드다. 계층 안의 원본→사본 상세 TSV도 함께 확인한다. 명령 산출물은 results.tsv 항목을 SourcePath로 가리킨다. 증거 식별자는 실행 내 고유한 EV/FILE/LOG ID이며 공통 인수인계 대장에 매핑한다.
 
-수집 요약·대장·도구 기록을 닫은 뒤 SHA256SUMS를 작성하고 압축한다. 그 뒤 해시 대상 파일에는 쓰지 않는다. 최종 압축/해시 시간·실패/300초 초과는 아카이브 밖 status.txt가 최종 기준이다. collection.txt는 패키징 전 수집 상태이며 서로 혼동하지 않는다. status.txt와 preflight의 외부 사본은 아카이브 내부 SHA 범위가 아니므로 독립 호스트에서 추가 해시해 인수인계한다. 메모리도 별도 .sha256으로 검증한다.
+수집 요약·대장·도구 기록을 닫은 뒤 SHA256SUMS를 작성하고 압축한다. 그 뒤 해시 대상 파일에는 쓰지 않는다. 최종 압축/해시 시간·실패/300초 초과는 아카이브 밖 status.txt가 최종 기준이다. collection.txt는 패키징 전 수집 상태이며 서로 혼동하지 않는다. status.txt와 preflight의 외부 사본은 아카이브 내부 SHA 범위가 아니므로 독립 호스트에서 추가 해시해 인수인계한다. 메모리도 별도 .sha256으로 검증한다. 런처는 실제 이미지의 SHA-256을 다시 계산해 `memory_verify=PASS`를 표시한다. `archive_verify=PASS`만으로 메모리를 검증했다고 판단하지 않는다. `NOT_ACQUIRED`는 요청했지만 미확보(부분 결과), `FAILED`는 이미지/sidecar 오류(실패), `NOT_REQUESTED`는 해당 번들에서 요청하지 않았다는 뜻이다. `test`의 후속 In-depth에서 NOT_REQUESTED가 나오는 경우 앞선 Initial의 PASS를 확인한다.
 
-출력 마운트 ID와 디렉터리 inode/device를 점검하고 FD로 출력 위치를 고정한다. 연결 해제 시 내부 마운트 지점 아래로 대체 저장하지 않는다. 장기 작업 중 감시도 수행한다. 강제 중단·용량·압축·해시 실패 시 .work/*.partial을 삭제하지 않는다. I/O 자체가 커널에서 멈추거나 호스트가 꺼지면 상태 기록까지 보장할 수 없으며 재연결 후 보존 자료를 별도 점검한다.
+출력 마운트 ID와 디렉터리 inode/device를 점검하고 FD로 출력 위치를 고정한다. 연결 해제 시 내부 마운트 지점 아래로 대체 저장하지 않는다. 장기 작업 중 감시도 수행한다. 강제 중단·용량·압축·해시 실패 시 `.work/`와 실행 디렉터리의 `*.partial`을 삭제하지 않는다. I/O 자체가 커널에서 멈추거나 호스트가 꺼지면 상태 기록까지 보장할 수 없으며 재연결 후 보존 자료를 별도 점검한다.
 
 ## 6. 독립 호스트에서 확인
 
 대상 서버 화면의 해시와 함께 실행ID·수집자·획득 UTC·매체 ID를 따로 기록한다. 읽기 전용 인수 후 **별도 분석 사본**으로 확인한다. 추출은 격리된 빈 디렉터리에서 한다.
 
 ```bash
-# 신뢰 Linux 분석 호스트, 결과 디렉터리에서
-sha256sum -c CASE_HOST_UTC_in-depth.tar.gz.sha256
-mkdir verified-copy
-tar -xzf CASE_HOST_UTC_in-depth.tar.gz -C verified-copy
-(cd verified-copy && sha256sum -c SHA256SUMS)
-# 메모리 파일이 실제 생성된 경우에만
-sha256sum -c CASE_HOST_UTC_in-depth.lime.sha256
-# 수집/분석 전 두 번 검증하고 외부 상태/해시 파일 자체도 별도 대장에 보관
-sha256sum status.txt *.sha256 > handoff-host.sha256
+# 신뢰 Linux 분석 호스트에서 실제 증거 공유를 연결한 뒤 Bash로 실행한다.
+# 사건 ID만 입력하면 해당 ID의 번들 이름은 자동으로 선택한다.
+(
+  set -euo pipefail
+  shopt -s nullglob
+  ir_out=/mnt/hgfs/IR-Linux-Evidence
+  read -r -p '검증할 사건 ID: ' ir_case
+  [[ $ir_case =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || exit 1
+  ir_results=("$ir_out/$ir_case"-[IDM]_* "$ir_out/$ir_case"_*)
+  ((${#ir_results[@]} > 0)) || { echo '해당 사건 결과 없음'; exit 1; }
+  for ir_result in "${ir_results[@]}"; do
+    [[ -d $ir_result && -f $ir_result/status.txt ]] || continue
+    (
+      cd -- "$ir_result"
+      printf '\nresult_dir=%s\n' "$ir_result"
+      cat status.txt
+      if [[ -f SHA256SUMS ]]; then
+        # API·FS originals 번들: 원본 압축본과 획득 기록의 대장
+        sha256sum --strict -c SHA256SUMS
+      else
+        ir_archives=(*.tar.gz)
+        ((${#ir_archives[@]} == 1)) || exit 1
+        sha256sum --strict -c "${ir_archives[0]}.sha256"
+        ir_verify=$(mktemp -d /tmp/ir-verify.XXXXXXXX)
+        tar -xzf "${ir_archives[0]}" -C "$ir_verify"
+        (cd -- "$ir_verify" && sha256sum --strict -c SHA256SUMS)
+        printf 'analysis_copy=%s\n' "$ir_verify"
+        ir_images=(*.lime)
+        if ((${#ir_images[@]} == 1)); then
+          sha256sum --strict -c "${ir_images[0]}.sha256"
+        else
+          echo '메모리 완성본 없음: 요청 여부·부분 파일·실패 사유 별도 확인'
+        fi
+      fi
+    )
+  done
+)
 ```
+
+위 명령은 신뢰하는 키트가 만든 결과를 분석 호스트의 새 임시 디렉터리에 풀며, 원본 결과에 쓰지 않는다. 런처의 `-I`/`-D`/이전 `-M`과 해당 사건의 원본 번들을 선택하므로 출력된 `result_dir`를 확인한다. 분석 사본의 저장 경로는 화면에 자동 표시된다. 원본 `status.txt`와 sidecar 자체도 별도 인수대장/보관소에서 해시해 보호한다.
 
 macOS 준비 호스트에서는 `shasum -a 256 -c <파일>`을 사용할 수 있다. 공격자가 변경할 수 있었던 호스트의 자체 해시만으로 출처 신뢰나 라이브 파일의 시점 일관성을 입증하지 않는다. SourceSHA256과 CopySHA256을 구분하고 사본 해시는 확보 바이트의 식별값으로 사용한다. 후속 전체 디스크 이미지/스냅샷이 정합성과 누락 범위를 보완한다.
 

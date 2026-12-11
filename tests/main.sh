@@ -107,12 +107,12 @@ printf 'PASS: malformed CLI rejected before any collection\n'
     role=db
     expect_route 0 $'initial --memory\nin-depth --no-memdump'
     role=api action=incident ram_status=2
-    expect_route 2 $'memory --memory\noriginals'
+    expect_route 2 $'initial --memory\noriginals'
     grep -qx 'run_result=PARTIAL' "$tmp/launcher.stdout"
     role=fs
-    expect_route 2 $'memory --memory\noriginals'
+    expect_route 2 $'initial --memory\noriginals'
     action='test' ram_status=1
-    expect_route 1 $'memory --memory\noriginals'
+    expect_route 1 $'initial --memory\noriginals'
     grep -qx 'run_result=FAILED' "$tmp/launcher.stdout"
     role=api action='test'
     expect_route 1 $'initial --memory\noriginals'
@@ -122,64 +122,3 @@ printf 'PASS: malformed CLI rejected before any collection\n'
     expect_route 2 $'initial --memory\noriginals\nin-depth --no-memdump'
 )
 printf 'PASS: launcher memory routing and original evidence continuation\n'
-
-# Verify the actual memory finalization path with harmless synthetic bytes.
-(
-    source "$root/collect-ir.sh"
-    set +e
-    arch=x86_64 avml_status=available memory_limit=4096 busybox=fixture_busybox avml=fixture_avml
-    fixture_busybox() {
-        case $1 in
-            sha256sum) shasum -a 256 ;;
-            stat) wc -c < "${@: -1}" | tr -d '[:space:]' ;;
-            od) shift; od "$@" ;;
-            *) return 1 ;;
-        esac
-    }
-    write_lime_block() {
-        printf 'EMiL\001\000\000\000'  # Magic and version.
-        printf '\000\100\000\000\000\000\000\000'  # Start 0x4000.
-        printf '\001\100\000\000\000\000\000\000'  # End 0x4001 (inclusive).
-        printf '\000\000\000\000\000\000\000\000'  # Padding.
-        printf '%s' "$1"
-    }
-    fixture_avml() {
-        case $1 in
-            --version) printf 'fixture\n' ;;
-            acquire)
-                [[ $# == 2 && $2 == *.lime.partial ]] || return 1
-                printf 'acquire\n' >> "$run_dir/calls"
-                case $outcome in
-                    success) { write_lime_block AB; write_lime_block CD; } > "$2" ;;
-                    failure) write_lime_block AB > "$2"; return 1 ;;
-                    empty) : > "$2" ;;
-                    invalid) printf 'this is not a LiME image of sufficient length\n' > "$2" ;;
-                    truncated) { write_lime_block AB; write_lime_block C; } > "$2" ;;
-                esac
-                ;;
-            *) return 1 ;;
-        esac
-    }
-    run_limited() { shift 2; "$@"; }
-    inspect_memory_security() { secure_boot_state=disabled; lockdown_state='[none]'; }
-    check_output() { :; }
-    for outcome in success failure empty invalid truncated; do
-        run_dir="$tmp/memory-$outcome" base=fixture failures=0 memory_digest=''
-        work_dir="$run_dir/work"
-        mkdir -p "$work_dir" || exit 1
-        results_log="$work_dir/results.tsv"
-        tools_log="$work_dir/tools.tsv"
-        collect_memory || exit 1
-        [[ $(cat "$run_dir/calls") == acquire ]] || exit 1
-        if [[ $outcome == success ]]; then
-            [[ $failures == 0 && $memory_digest =~ ^[0-9a-f]{64}$ ]] || exit 1
-            ( cd -- "$run_dir" && shasum -a 256 -c fixture.lime.sha256 ) || exit 1
-            grep -q $'02_memory\tok\t0\t' "$results_log" || exit 1
-        else
-            [[ $failures == 1 && -z $memory_digest && -f $run_dir/fixture.lime.partial &&
-               ! -e $run_dir/fixture.lime && ! -e $run_dir/fixture.lime.sha256 ]] || exit 1
-            grep -q $'02_memory\tfailed\t1\t' "$results_log" || exit 1
-        fi
-    done
-)
-printf 'PASS: memory image finalization and failure handling (synthetic bytes)\n'

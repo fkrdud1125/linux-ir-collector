@@ -69,7 +69,7 @@ record() {
 }
 
 run_limited() {
-    local seconds=$1 file_limit=$2 result
+    local seconds=$1 file_limit=$2 result guard_result=0
     shift 2
     (
         ulimit -f "$file_limit" || exit 1
@@ -80,9 +80,17 @@ run_limited() {
     # Timeout forwards TERM to its managed process group. Never switch destinations.
     if [[ ${output_dir:-} ]]; then
         (
+            local available
             while kill -0 "$active_pid" 2>/dev/null; do
                 sleep 1
                 if ! check_output; then kill -TERM "$active_pid" 2>/dev/null || :; exit 1; fi
+                if (( ${output_reserve_kib:-0} > 0 )); then
+                    if ! available=$(free_kib "$output_dir") || (( available < output_reserve_kib )); then
+                        printf 'Output free space unavailable or below memory reserve (%s KiB).\n' "$output_reserve_kib" >&2
+                        kill -TERM "$active_pid" 2>/dev/null || :
+                        exit 1
+                    fi
+                fi
             done
         ) &
         active_guard_pid=$!
@@ -91,10 +99,12 @@ run_limited() {
     result=$?
     if [[ ${active_guard_pid:-} ]]; then
         kill "$active_guard_pid" 2>/dev/null || :
-        wait "$active_guard_pid" 2>/dev/null || :
+        wait "$active_guard_pid" 2>/dev/null || guard_result=$?
         active_guard_pid=''
     fi
     active_pid=''
+    # A guard can detect lost space/mount as the command is exiting successfully.
+    if (( result == 0 && guard_result == 1 )); then result=1; fi
     return "$result"
 }
 
@@ -214,7 +224,10 @@ probe() {
     fi
 
     available=$(free_kib "$work_dir") || die 'Cannot read remaining output capacity.'
-    staged=$("$busybox" du -sk "$work_dir") || die 'Cannot estimate staging size.'
+    # HGFS can remove FUSE's unlinked-open placeholders during traversal. They
+    # are excluded from the ledger/archive too; real traversal errors stay fatal.
+    tool_origin HOST du 'GNU staging size query excluding FUSE placeholders'
+    staged=$(du -sk --exclude='.fuse_hidden*' -- "$work_dir") || die 'Cannot estimate staging size.'
     staged=${staged%%[[:space:]]*}
     block_limit=$(( (available - staged - 65536) / 2 ))
     if (( block_limit <= 0 || block_limit < ${expected_output_kib:-0} )); then

@@ -276,6 +276,11 @@ probe_box() {
     [[ $1 == du ]] || fail "probe mock refused applet: $1"
     printf '0\tfixture\n'
 }
+du() {
+    [[ $# == 4 && $1 == -sk && $2 == "--exclude=.fuse_hidden*" && $3 == -- && $4 == "$work_dir" ]] ||
+        fail 'staging capacity must exclude FUSE placeholders explicitly'
+    printf '0\tfixture\n'
+}
 busybox=probe_box
 run_limited() { shift 2; "$@"; }
 fixture_command() {

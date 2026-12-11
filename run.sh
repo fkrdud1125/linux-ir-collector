@@ -8,7 +8,7 @@ unset CDPATH BASH_ENV ENV GZIP TAR_OPTIONS POSIXLY_CORRECT
 usage() {
     cat <<'HELP'
 bash /mnt/hgfs/IR-Tools/linux-ir-collector/run.sh [test|initial|in-depth]
-  기본 실행: DB In-depth, API 원본 로그, FS Samba 파일·로그와 라이브 메모리
+  기본 실행: DB In-depth, API·FS Initial 휘발성 정보와 각각 원본 로그·Samba 파일 보존
   test: DB·API Initial과 In-depth, FS 파일·로그 보존 시험
   initial / in-depth: DB·API의 수집기 모드를 직접 선택
   모든 실행은 라이브 메모리를 한 번 요청합니다.
@@ -34,15 +34,34 @@ verify_archive() (
     [[ $actual == "$recorded" ]]
 )
 
+verify_memory() (
+    local result=$1 file digest name actual recorded
+    local -a images
+    shopt -s nullglob
+    cd -- "$result" || return 1
+    images=(*.lime)
+    (( ${#images[@]} != 0 )) || return 3
+    (( ${#images[@]} == 1 )) || return 1
+    file=${images[0]}
+    [[ -f $file && -s $file && ! -L $file && -f $file.sha256 && ! -L $file.sha256 ]] || return 1
+    # The sidecar must describe this image, not an arbitrary path or empty input.
+    IFS=' ' read -r digest name < "$file.sha256" || return 1
+    [[ $digest =~ ^[0-9a-f]{64}$ && $name == "$file" ]] || return 1
+    [[ $digest != e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ]] || return 1
+    actual=$(sha256sum -- "$file") || return 1
+    recorded=$(cat -- "$file.sha256") || return 1
+    [[ $actual == "$recorded" ]]
+)
+
 run_collector() {
-    local mode=$1 memory_option=$2 profile=$role run_id rc
+    local mode=$1 memory_option=$2 profile=$role run_id rc memory_rc=0
     local -a results
     case $mode in
         initial) run_id="$case_id-I" ;;
         in-depth) run_id="$case_id-D" ;;
         memory) run_id="$case_id-M" ;;
     esac
-    # FS uses only the common time and memory probes in memory mode.
+    # FS uses the common volatile collector; original shares/logs stay separate.
     [[ $role != fs ]] || profile=default
 
     results=("$out/${run_id}_${source_host}_"*"_${mode}_"*)
@@ -70,6 +89,22 @@ run_collector() {
         return 1
     fi
     printf 'archive_verify=PASS\n'
+    if [[ $memory_option == --memory ]]; then
+        verify_memory "${results[0]}" || memory_rc=$?
+        case $memory_rc in
+            0) printf 'memory_verify=PASS\n' ;;
+            3)
+                if (( rc == 2 )); then
+                    printf 'memory_verify=NOT_ACQUIRED\n'
+                else
+                    printf 'memory_verify=FAILED\n' >&2
+                    return 1
+                fi ;;
+            *) printf 'memory_verify=FAILED\n' >&2; return 1 ;;
+        esac
+    else
+        printf 'memory_verify=NOT_REQUESTED\n'
+    fi
     return "$rc"
 }
 
@@ -100,7 +135,7 @@ run_action() {
     local memory_code=0 originals_code=0 initial_code=0 in_depth_code=0
     case "$role:$action" in
         fs:*|api:incident)
-            run_collector memory --memory || memory_code=$?
+            run_collector initial --memory || memory_code=$?
             run_originals || originals_code=$?
             printf 'memory_exit=%s\noriginals_exit=%s\n' "$memory_code" "$originals_code"
             report_combined_result "$memory_code" "$originals_code"

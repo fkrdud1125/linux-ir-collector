@@ -10,16 +10,17 @@ bash tests/run.sh
 bash tests/acquisition.sh
 bash tests/package.sh
 bash tests/main.sh
+bash tests/memory.sh
 # 각 파일을 따로 문법 검사한다. bash -n에 여러 파일을 한 번에 넘기면 첫 파일만 검사된다.
-for ir_file in collect-ir.sh collector.conf modules/*.sh tests/*.sh; do
+for ir_file in collect-ir.sh run.sh collector.conf modules/*.sh tests/*.sh; do
   bash -n "$ir_file" || exit 1
 done
-shellcheck --shell=bash --severity=warning --exclude=SC2034,SC2154 \
-  collect-ir.sh modules/*.sh tests/*.sh
+shellcheck --shell=bash --severity=warning --exclude=SC1091,SC2034,SC2154,SC2329 \
+  collect-ir.sh run.sh modules/*.sh tests/*.sh
 git diff --check
 ```
 
-SC2034/SC2154는 Bash의 동적 범위로 main에서 설정하고 source된 모듈이 사용하는 공유 실행 문맥을 파일별 분석에서 판단할 수 없어 제외한다. 그 외 warning/error는 남기지 않는다. ShellCheck는 Windows/Ubuntu 동작을 증명하지 않는다.
+SC1091은 테스트/모듈의 런타임 source 경계, SC2034/SC2154는 main과 모듈의 공유 실행 문맥, SC2329는 fixture의 동적 mock 호출 때문에 제외한다. 변경 파일은 이 제외 목록 외 warning/error를 확인한다. 전체 `modules/*.sh` 검사에는 기존 `skylogis-originals.sh`의 사용자 소유 결과 경로에 대한 sudo 리다이렉션에서 SC2024 4건이 남아 있다. 전체 경고가 0건이라고 기록하지 않으며 SC2024를 전역 제외하지 않는다. ShellCheck는 Windows/Ubuntu 동작을 증명하지 않는다.
 
 ## 실제 수행 결과 — 2026-12-07 KST
 
@@ -46,3 +47,26 @@ SC2034/SC2154는 Bash의 동적 범위로 main에서 설정하고 source된 모�
 수정본은 파일 조사 항목의 도구 출처를 항목 경계에서 한 번씩 기록하여 파일별 tools.tsv 재열기 비용을 줄인다. In-depth에는 FILE_INDEPTH_MAX_COUNT=10000 및 FILE_INDEPTH_DETAIL_SECONDS=600을 별도로 적용한다. Initial의 1000개/90초와 전체 300초 예산은 유지한다. 파일별/전체 해시·복사 바이트 제한, symlink/공유 마운트 제외, FD 고정과 변경 감지는 유지한다. 상한/시간 초과는 계속 PARTIAL이며 모든 시스템에서 COMPLETE를 보장하는 설정이 아니다.
 
 로컬 fixture: run.sh 133 assertions, acquisition.sh 기존 95 assertions 및 별도 1101행·상한/도구 출처 fixture 통과. 기존 regression/package/main, Bash5 문법 및 ShellCheck도 통과했다. 시간/명령 경계 모의 검사는 실제 Ubuntu/HGFS 속도 검증이 아니다. 수정본의 실제 API In-depth 재시험은 대기다.
+
+
+## 5.2.7 메모리 회귀 범위 — 2026-12-11 KST
+
+`memory.sh`는 무해한 합성 LiME·모의 AVML과 실제 `run_limited` 실행 경계를 결합한다. 비동기 자식의 stdin과 명시적 해시 파일 인수, MemTotal과 출력 파일 상한의 분리, 공간 부족 감시·부분 자료 보존·비정상 해시 거부를 확인한다. `main.sh`는 런처의 API·FS Initial 범위와 독립 메모리 검증·전체 상태 전파를 모의 경계로 확인한다. 수행 결과는 아래 표와 같다.
+
+이 검사는 실제 커널 메모리 접근·AVML 바이너리·HGFS FUSE 동작·실제 공간 고갈·Ubuntu 서비스 상태 검증이 아니다. 12/11 제공된 구버전 DB·FS 메모리 절단 및 API 빈 입력 해시 결함의 확인과도 구분한다. 수정본 실환경 시험은 [acceptance.md](../docs/acceptance.md)의 MEM-01~06에서 수행 대기다.
+
+
+### 실제 수행한 로컬 검사 — 2026-12-11 KST
+
+| 검사 | 결과와 범위 |
+| --- | --- |
+| regression.sh | PASS, 기존 순수 함수 회귀 |
+| run.sh | PASS, 142 assertions·0 skips; 프로파일·매체/명령 경계 모의 |
+| acquisition.sh | PASS, 131 assertions와 12,050개 후보 fixture; 실제 무해 파일 처리와 모의 호스트 경계 |
+| package.sh | PASS, 대장·패키징·해시·오류 보존 회귀 |
+| main.sh | PASS, 전체 실행·상태 보고 8개 사례 |
+| memory.sh | PASS, 합성 획득 9개 사례·엄격한 독립 sidecar 검증·런처 상태 7개 사례; 실제 비동기 run_limited 경계 사용 |
+
+GNU du staging 크기 추정과 `.fuse_hidden*` 제외 옵션의 경계도 로컬 fixture로 확인했다. 이 표는 macOS의 개발 검사 결과이며 **수정본 Ubuntu/HGFS/AVML·공간 부족 VM 시험은 미실행**이다. 위 2026-12-07 및 중간 버전 결과는 당시 이력으로 보존한다.
+
+전체 ShellCheck의 기존 SC2024 4건은 위 6개 동작 시험 PASS와 별개다. 이번 변경 파일의 정적 검사 결과와 전체 저장소의 기존 경고를 구분해 보고한다.

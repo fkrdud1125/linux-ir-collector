@@ -45,6 +45,7 @@ validate_lime_image() {
 
 collect_memory() {
     local output rc digest lockdown_state secure_boot_state evidence_item=02_memory
+    local available memory_limit output_reserve_kib=0
     if [[ $avml_status != available ]]; then
         record 02_memory "$avml_status" 1 "Requested memory unavailable: $avml_status ($arch); other evidence continues."
         failures=$(( failures + 1 ))
@@ -66,17 +67,27 @@ collect_memory() {
         failures=$(( failures + 1 ))
         return
     fi
+    if ! available=$(free_kib "$output_dir") || (( available <= EVIDENCE_MIN_KIB )); then
+        record 02_memory no_space 1 'Cannot reserve output capacity for memory; other evidence continues.'
+        failures=$(( failures + 1 ))
+        return
+    fi
+    # AVML includes physical pages missing from MemTotal. Bound disk consumption by
+    # the actual output capacity, while retaining space for the other evidence.
+    memory_limit=$(( available - EVIDENCE_MIN_KIB ))
+    output_reserve_kib=$EVIDENCE_MIN_KIB
     output="$run_dir/$base.lime"
     tool_origin BUNDLED avml "$avml"
     tool_origin BUNDLED sha256sum "$busybox: memory hash"
     run_limited 5 1024 "$avml" --version > "$work_dir/02_memory/avml_version.txt" 2>&1
-    record 02_memory started 0 "AVML acquisition to designated output. dump_timeout=${MEMORY_TIMEOUT_SECONDS}s hash_timeout=${MEMORY_HASH_TIMEOUT_SECONDS}s."
+    record 02_memory started 0 "AVML acquisition to designated output. output_limit_kib=$memory_limit reserve_kib=$output_reserve_kib dump_timeout=${MEMORY_TIMEOUT_SECONDS}s hash_timeout=${MEMORY_HASH_TIMEOUT_SECONDS}s."
     run_limited "$MEMORY_TIMEOUT_SECONDS" "$memory_limit" "$avml" acquire "$output.partial" \
         </dev/null > "$work_dir/02_memory/avml.stdout" 2> "$work_dir/02_memory/avml.stderr"
     rc=$?
     if (( rc == 0 )) && validate_lime_image "$output.partial" &&
-        run_limited "$MEMORY_HASH_TIMEOUT_SECONDS" 1024 "$busybox" sha256sum < "$output.partial" > "$output.digest.partial" &&
-        read -r digest _ < "$output.digest.partial" && [[ $digest =~ ^[0-9a-f]{64}$ ]] &&
+        run_limited "$MEMORY_HASH_TIMEOUT_SECONDS" 1024 "$busybox" sha256sum -- "$output.partial" > "$output.digest.partial" &&
+        read -r digest _ < "$output.digest.partial" && [[ $digest =~ ^[0-9a-f]{64}$ &&
+            $digest != e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ]] &&
         printf '%s  %s\n' "$digest" "${output##*/}" > "$output.sha256.partial" &&
         mv -- "$output.partial" "$output" && mv -- "$output.sha256.partial" "$output.sha256"; then
         memory_digest=$digest
