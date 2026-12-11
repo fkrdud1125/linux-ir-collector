@@ -70,3 +70,5 @@ SC1091은 테스트/모듈의 런타임 source 경계, SC2034/SC2154는 main과 
 GNU du staging 크기 추정과 `.fuse_hidden*` 제외 옵션의 경계도 로컬 fixture로 확인했다. 이 표는 macOS의 개발 검사 결과이며 **수정본 Ubuntu/HGFS/AVML·공간 부족 VM 시험은 미실행**이다. 위 2026-12-07 및 중간 버전 결과는 당시 이력으로 보존한다.
 
 전체 ShellCheck의 기존 SC2024 4건은 위 6개 동작 시험 PASS와 별개다. 이번 변경 파일의 정적 검사 결과와 전체 저장소의 기존 경고를 구분해 보고한다.
+
+5.2.8 후속: `run.sh` 시험 145 assertions·0 skips 통과. BusyBox timeout의 bare applet 선택을 모의하여 이름만 넘기면 실패하고 호스트 절대 경로이면 성공하는지, 호스트 명령 실패가 유지되는지 확인했다. 수정 파일 Bash 문법·ShellCheck 및 diff 검사를 수행했다. 실제 동봉 BusyBox/HGFS 재시험은 운영자 수행 대기다.

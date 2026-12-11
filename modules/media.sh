@@ -39,6 +39,14 @@ close_output() {
     output_dir=''
 }
 
+probe_staging_du() {
+    local du_path
+    du_path=$(type -P du) || return 1
+    # BusyBox can dispatch a bare applet name internally even with a clean PATH.
+    # An absolute executable path forces the host's GNU option implementation.
+    "$busybox" timeout -k 2 5 "$du_path" -sk --exclude='.fuse_hidden*' -- "$1" >/dev/null
+}
+
 prepare_output() {
     local requested root_mount root_uuid root_device output_device source uuid transport tool_options
     local probe tar_path tar_version available probe_identity probe_mode
@@ -124,7 +132,7 @@ prepare_output() {
     tar_path=$(type -P tar) || die 'GNU tar is required; install approved tools before collection.'
     tar_version=$("$busybox" timeout -k 2 5 "$tar_path" --version) || die 'GNU tar cannot execute.'
     [[ $tar_version == *'GNU tar'* ]] || die 'GNU tar is required for bounded archive options.'
-    "$busybox" timeout -k 2 5 du -sk --exclude='.fuse_hidden*' -- "$probe" >/dev/null ||
+    probe_staging_du "$probe" ||
         die 'GNU du with FUSE placeholder exclusion is required for staging capacity checks.'
     if ! "$busybox" timeout -k 2 10 "$tar_path" --exclude='.fuse_hidden*' --format=posix -cf "$probe/probe.tar" -C "$probe" renamed ||
         ! "$busybox" timeout -k 2 10 "$tar_path" -tf "$probe/probe.tar" > "$probe/members" ||

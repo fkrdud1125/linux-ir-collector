@@ -337,4 +337,27 @@ expect_status 0 probe after_failures.txt 5 trusted fixture_command
 assert_eq ok "$(tail -n 1 "$fixture_records" | cut -f 2)" 'later acquisition continues after failures'
 assert_eq 'retained fixture output' "$(cat "$work_dir/after_failures.txt")" 'later acquisition output'
 
+# Model BusyBox's prefer-applets dispatch: a bare du must fail this GNU option.
+source "$root/modules/media.sh"
+mkdir "$tmp/host-bin"
+cat > "$tmp/host-bin/du" <<'HOST_DU'
+#!/bin/bash
+[[ $# == 4 && $1 == -sk && $2 == '--exclude=.fuse_hidden*' && $3 == -- ]] || exit 65
+exit "${IR_DU_FIXTURE_RC:-0}"
+HOST_DU
+chmod +x "$tmp/host-bin/du"
+dispatch_box() {
+    [[ $1 == timeout && $2 == -k && $3 == 2 && $4 == 5 ]] || return 64
+    shift 4
+    [[ $1 == /* ]] || return 64
+    "$@"
+}
+busybox=dispatch_box
+PATH="$tmp/host-bin:$PATH"
+expect_status 64 "$busybox" timeout -k 2 5 du -sk --exclude='.fuse_hidden*' -- "$tmp"
+expect_status 0 probe_staging_du "$tmp"
+export IR_DU_FIXTURE_RC=1
+expect_status 1 probe_staging_du "$tmp"
+unset IR_DU_FIXTURE_RC
+
 printf 'PASS: %s assertions; %s skips (fixtures/mocks only; no Ubuntu/VM/media validation).\n' "$assertions" "$skipped"
